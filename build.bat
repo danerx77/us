@@ -1,13 +1,14 @@
 @echo off
 rem --- Wrapper: loguje caly przebieg do log.txt i NIGDY nie zamyka okna po cichu.
 rem     Dzieki temu blad zawsze zostaje na ekranie i w pliku log.txt.
+rem     (Tee-Object z PS 5.1 nie ma -Encoding, stad zapis linia po linii.)
 setlocal EnableExtensions EnableDelayedExpansion
 if not defined EJECTRA_BUILD_INNER (
     set "EJECTRA_BUILD_INNER=1"
     set "BUILD_LOG=%~dp0log.txt"
     echo === Ejectra build %DATE% %TIME% ===> "!BUILD_LOG!"
     echo [build.bat] Pelny zapis przebiegu trafia do: !BUILD_LOG!
-    call "%~f0" %* 2>&1 | powershell -NoProfile -ExecutionPolicy Bypass -Command "$input | Tee-Object -FilePath '%~dp0log.txt' -Append -Encoding utf8"
+    call "%~f0" %* 2>&1 | powershell -NoProfile -ExecutionPolicy Bypass -Command "$input | ForEach-Object { $_; Add-Content -Path '%~dp0log.txt' -Value $_ -Encoding utf8 }"
     echo.
     echo [build.bat] Koniec przebiegu. Pelny zapis: log.txt
     echo [build.bat] Jesli cos sie wywalilo - wyslij zawartosc log.txt albo ostatnie linie bledu powyzej.
