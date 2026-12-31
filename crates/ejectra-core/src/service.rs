@@ -85,7 +85,7 @@ pub fn letter_from_path(path: &Path) -> Option<char> {
     let text = path.to_string_lossy();
     let bytes = text.as_bytes();
     if bytes.len() >= 2 && bytes[1] == b':' {
-        bytes[0].to_ascii_uppercase().into()
+        Some(bytes[0].to_ascii_uppercase() as char)
     } else {
         // UNC / ścieżka sieciowa — brak litery.
         None
