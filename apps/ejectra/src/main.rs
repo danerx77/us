@@ -760,17 +760,19 @@ impl eframe::App for EjectraApp {
                                         .map(|v| v.label.trim())
                                         .filter(|l| !l.is_empty())
                                         .unwrap_or_default();
+                                    let has_letters = !letters.is_empty();
+                                    let has_vol_label = !vol_label.is_empty();
                                     ui.horizontal(|ui| {
-                                        if !letters.is_empty() {
+                                        if has_letters {
                                             ui.label(egui::RichText::new(letters).strong());
                                         }
-                                        if !vol_label.is_empty() {
+                                        if has_vol_label {
                                             ui.label(
                                                 egui::RichText::new(format!("[{vol_label}]"))
                                                     .weak(),
                                             );
                                         }
-                                        if letters.is_empty() && vol_label.is_empty() {
+                                        if !has_letters && !has_vol_label {
                                             ui.label(
                                                 egui::RichText::new(device.kind.label_pl())
                                                     .weak()
@@ -887,7 +889,7 @@ impl eframe::App for EjectraApp {
                         {
                             let id = device.id.clone();
                             self.send_eject(id);
-                            ui.close_menu();
+                            ui.close_kind(egui::UiKind::Menu);
                         }
                         if can_act
                             && device.primary_volume().and_then(|v| v.root_path()).is_some()
@@ -898,12 +900,12 @@ impl eframe::App for EjectraApp {
                             {
                                 open_in_file_manager(&root);
                             }
-                            ui.close_menu();
+                            ui.close_kind(egui::UiKind::Menu);
                         }
                         if can_act && ui.button("Pokaż blokady").clicked() {
                             let id = device.id.clone();
                             self.send(Command::Locks(id));
-                            ui.close_menu();
+                            ui.close_kind(egui::UiKind::Menu);
                         }
                         ui.separator();
                         if !self.demo_preview
@@ -911,7 +913,7 @@ impl eframe::App for EjectraApp {
                         {
                             let id = device.id.clone();
                             self.hide_device(&id);
-                            ui.close_menu();
+                            ui.close_kind(egui::UiKind::Menu);
                         }
                         if ui.button("Właściwości...").clicked() {
                             self.status = format!(
@@ -922,7 +924,7 @@ impl eframe::App for EjectraApp {
                                 device.serial.as_deref().unwrap_or("-"),
                                 device.kind.label_pl()
                             );
-                            ui.close_menu();
+                            ui.close_kind(egui::UiKind::Menu);
                         }
                     });
                 }
@@ -1005,7 +1007,7 @@ impl eframe::App for EjectraApp {
                                 .corner_radius(egui::CornerRadius::same(10))
                                 .inner_margin(egui::Margin::same(12))
                                 .stroke(egui::Stroke::new(
-                                    1.0,
+                                    1.0_f32,
                                     egui::Color32::from_gray(90),
                                 )),
                         )
