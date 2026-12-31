@@ -508,7 +508,7 @@ impl eframe::App for EjectraApp {
                 if self.demo_preview {
                     egui::Frame::new()
                         .fill(ui.visuals().faint_bg_color)
-                        .rounding(egui::Rounding::same(8.0))
+                        .corner_radius(egui::CornerRadius::same(8))
                         .inner_margin(egui::Margin::same(10))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
@@ -565,7 +565,7 @@ impl eframe::App for EjectraApp {
                     };
                     egui::Frame::new()
                         .fill(fill)
-                        .rounding(egui::Rounding::same(8.0))
+                        .corner_radius(egui::CornerRadius::same(8))
                         .inner_margin(egui::Margin::same(10))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
@@ -684,7 +684,7 @@ impl eframe::App for EjectraApp {
                     for device in &stopped {
                         egui::Frame::new()
                             .fill(ui.visuals().faint_bg_color)
-                            .rounding(egui::Rounding::same(8.0))
+                            .corner_radius(egui::CornerRadius::same(8))
                             .inner_margin(egui::Margin::same(10))
                             .show(ui, |ui| {
                                 ui.horizontal(|ui| {
@@ -733,7 +733,7 @@ fn colored_button(label: &str, fill: egui::Color32, enabled: bool) -> egui::Butt
             .strong()
             .color(egui::Color32::WHITE),
     )
-    .rounding(egui::Rounding::same(6.0));
+    .corner_radius(egui::CornerRadius::same(6));
     if enabled {
         button.fill(fill)
     } else {
@@ -771,7 +771,7 @@ fn drive_icon(ui: &mut egui::Ui, kind: DeviceKind, size_px: f32, media_present: 
     }
     painter.rect_filled(
         rect.shrink(size_px * 0.05),
-        egui::Rounding::same(size_px * 0.16),
+        egui::CornerRadius::same((size_px * 0.16).round() as u8),
         main,
     );
     // Złącze (góra, środek).
@@ -784,7 +784,7 @@ fn drive_icon(ui: &mut egui::Ui, kind: DeviceKind, size_px: f32, media_present: 
     );
     painter.rect_filled(
         connector,
-        egui::Rounding::same(size_px * 0.04),
+        egui::CornerRadius::same((size_px * 0.04).round() as u8),
         egui::Color32::from_gray(190),
     );
     // Biała etykieta.
@@ -797,7 +797,7 @@ fn drive_icon(ui: &mut egui::Ui, kind: DeviceKind, size_px: f32, media_present: 
     );
     painter.rect_filled(
         label,
-        egui::Rounding::same(size_px * 0.08),
+        egui::CornerRadius::same((size_px * 0.08).round() as u8),
         egui::Color32::WHITE,
     );
     if kind == DeviceKind::UsbCardReader {
@@ -809,7 +809,7 @@ fn drive_icon(ui: &mut egui::Ui, kind: DeviceKind, size_px: f32, media_present: 
             ),
             egui::vec2(size_px * 0.48, size_px * 0.07),
         );
-        painter.rect_filled(slot, egui::Rounding::same(size_px * 0.03), main);
+        painter.rect_filled(slot, egui::CornerRadius::same((size_px * 0.03).round() as u8), main);
     }
     // Dioda LED w prawym dolnym rogu.
     painter.circle_filled(
