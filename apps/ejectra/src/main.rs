@@ -188,6 +188,8 @@ struct EjectraApp {
     status: String,
     busy: bool,
     window_visible: bool,
+    /// Wymuszone wyjście z aplikacji (menu zasobnika / przycisk Zakończ): X nie chowa wtedy do zasobnika.
+    force_quit: bool,
     _tray: Option<tray::Tray>,
     _hotkey_registration: Option<hotkey::HotkeyRegistration>,
 }
@@ -230,6 +232,7 @@ impl EjectraApp {
             status,
             busy: true,
             window_visible: true,
+            force_quit: false,
             _tray: tray_icon,
             _hotkey_registration: hotkey_registration,
         };
@@ -263,9 +266,24 @@ impl EjectraApp {
 impl eframe::App for EjectraApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // --- Zdarzenia spoza egui: zasobnik i gorący klawisz ---
-        if tray::poll_click() {
-            self.window_visible = !self.window_visible;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(self.window_visible));
+        let tray_action = self._tray.as_mut().and_then(|tray| tray.poll_action());
+        match tray_action {
+            Some(tray::TrayAction::TogglePanel) => {
+                self.window_visible = !self.window_visible;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(self.window_visible));
+            }
+            Some(tray::TrayAction::Refresh) => {
+                self.window_visible = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                self.send(Command::Refresh);
+            }
+            Some(tray::TrayAction::Quit) => {
+                self.force_quit = true;
+                self.window_visible = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            None => {}
         }
         if hotkey::poll_pressed() {
             self.window_visible = true;
@@ -273,9 +291,15 @@ impl eframe::App for EjectraApp {
             self.send(Command::Refresh);
         }
 
-        // --- Zamknięcie okna = schowaj do zasobnika (domyślnie), nie kończ aplikacji ---
+        // --- Zamknięcie okna = schowaj do zasobnika (domyślnie), nie kończ aplikacji.
+        // Wyjątki: wymuszone wyjście (force_quit) oraz brak ikony zasobnika — wtedy X
+        // zamyka aplikację normalnie, zamiast chować ją w miejsce bez powrotu. ---
         let close_requested = ctx.input(|i| i.viewport().close_requested());
-        if close_requested && self.config.minimize_to_tray {
+        if close_requested
+            && self.config.minimize_to_tray
+            && self._tray.is_some()
+            && !self.force_quit
+        {
             self.window_visible = false;
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -334,12 +358,17 @@ impl eframe::App for EjectraApp {
                 ui.horizontal(|ui| {
                     ui.label(
                         egui::RichText::new(format!(
-                            "Provider: {}  •  Klawisz: {}",
+                            "Provider: {}  •  Klawisz: {}  •  Zasobnik: {}",
                             ejectra_windows::provider_kind(),
                             if self.config.hotkey.is_empty() {
                                 "wyłączony".to_owned()
                             } else {
                                 self.config.hotkey.clone()
+                            },
+                            if self._tray.is_some() {
+                                "aktywny"
+                            } else {
+                                "niedostępny"
                             }
                         ))
                         .weak()
@@ -355,6 +384,13 @@ impl eframe::App for EjectraApp {
                                 ui.selectable_value(&mut theme, ThemePref::Light, "Jasny");
                             });
                         ui.label(egui::RichText::new("Motyw:").small());
+                        if ui.button("Zakończ").clicked() {
+                            self.force_quit = true;
+                            self.window_visible = true;
+                            ui.ctx()
+                                .send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                        }
                         if theme != self.config.theme {
                             self.config.theme = theme;
                             apply_theme(ui.ctx(), theme);
@@ -897,9 +933,6 @@ fn main() -> EguiResult<()> {
         worker_loop(provider, worker_config, cmd_rx, msg_tx);
     });
 
-    // Ikona zasobnika powstaje przed pierwszą klatką i żywa jest do końca aplikacji.
-    let tray_icon = tray::install();
-
     let (rgba, width, height) = icon::window_icon_rgba();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -918,6 +951,9 @@ fn main() -> EguiResult<()> {
         "Ejectra",
         options,
         Box::new(move |cc| {
+            // Ikona zasobnika powstaje dopiero TUTAJ: tray-icon/Win32 wymaga działającej
+            // pętli zdarzeń na tym wątku (tworzenie przed run_native dawało niewidzialną ikonę).
+            let tray_icon = tray::install();
             Ok(Box::new(EjectraApp::new(
                 cc,
                 config,
