@@ -502,6 +502,52 @@ fn query_storage_property(handle: Handle, property_id: u32, output: &mut [u8]) -
     device_io_control(handle, IOCTL_STORAGE_QUERY_PROPERTY, Some(&input), output).is_some()
 }
 
+/// Surowe wywołanie `IOCTL_STORAGE_QUERY_PROPERTY`: zwraca (bytes_returned, sukces).
+/// Przy ERROR_INSUFFICIENT_BUFFER sterownik zwraca wymagany rozmiar w polu Size
+/// deskryptora, więc wywołujący może ponowić z większym buforem zamiast porzucać wynik.
+fn query_storage_property_raw(handle: Handle, property_id: u32, output: &mut [u8]) -> (u32, bool) {
+    let mut input = [0u8; 8];
+    input[0..4].copy_from_slice(&property_id.to_le_bytes());
+    let mut bytes_returned: u32 = 0;
+    let ok = unsafe {
+        DeviceIoControl(
+            handle,
+            IOCTL_STORAGE_QUERY_PROPERTY,
+            input.as_ptr() as *const c_void,
+            input.len() as u32,
+            output.as_mut_ptr() as *mut c_void,
+            output.len() as u32,
+            &mut bytes_returned,
+            std::ptr::null_mut(),
+        )
+    };
+    (bytes_returned, ok != 0)
+}
+
+/// Pobieranie STORAGE_DEVICE_DESCRIPTOR z ponowieniem przy zbyt małym buforze
+/// (2-pass wg dokumentacji Microsoft). Zwraca pusty wynik, gdy sterownik odmawia.
+fn query_storage_descriptor(handle: Handle) -> StorageDescriptorInfo {
+    let mut buf = vec![0u8; 1024];
+    let (returned, ok) = query_storage_property_raw(handle, 0 /* StorageDeviceProperty */, &mut buf);
+    if ok {
+        let n = (returned as usize).min(buf.len());
+        return parse_storage_descriptor(&buf[..n.max(28).min(buf.len())]);
+    }
+    // Pole Size (offset 4) mówi, ile bajtów naprawdę trzeba — ponawiamy raz z nim.
+    let needed = u32_at(&buf, 4) as usize;
+    if needed > buf.len() && needed <= 65536 {
+        buf.resize(needed, 0);
+        let (returned2, ok2) =
+            query_storage_property_raw(handle, 0 /* StorageDeviceProperty */, &mut buf);
+        if ok2 {
+            let n = (returned2 as usize).min(buf.len());
+            return parse_storage_descriptor(&buf[..n.max(28).min(buf.len())]);
+        }
+    }
+    // Nawet nieudane wywołanie mogło wypełnić początek bufora (nagłówek + część napisów).
+    parse_storage_descriptor(&buf)
+}
+
 fn u32_at(bytes: &[u8], offset: usize) -> u32 {
     let mut buf = [0u8; 4];
     if offset + 4 <= bytes.len() {
@@ -553,6 +599,22 @@ fn parse_storage_descriptor(bytes: &[u8]) -> StorageDescriptorInfo {
     }
 }
 
+/// Wyciąga VEN_/PROD_ z identyfikatora instancji PnP, np.
+/// `USBSTOR\DISK&VEN_SANDISK&PROD_ULTRA&REV_1.00\...` -> ("SANDISK", "ULTRA").
+/// Wiele tanich pendrive'ów raportuje puste napisy w STORAGE_DEVICE_DESCRIPTOR,
+/// a instance ID i tak niesie producenta/model — to nasz fallback nazwy.
+fn instance_id_vendor_product(instance_id: &str) -> (Option<String>, Option<String>) {
+    let upper = instance_id.to_ascii_uppercase();
+    let token = |key: &str| {
+        upper
+            .split('&')
+            .find_map(|part| part.strip_prefix(key))
+            .map(|v| v.replace('_', " ").trim().to_owned())
+            .filter(|v| !v.is_empty())
+    };
+    (token("VEN_"), token("PROD_"))
+}
+
 /// Heurystyka rozpoznania rodzaju urządzenia (czysta funkcja — testowalna).
 fn classify_device(
     vendor: Option<&str>,
@@ -577,11 +639,16 @@ fn classify_device(
     {
         return DeviceKind::UsbCardReader;
     }
+    // Instancja USB/USBSTOR jest sama w sobie mocnym sygnałem dysku USB —
+    // część pendrive'ów zwraca DeviceType != 7 albo puste stringsi deskryptora.
+    if instance_id.is_some_and(|i| {
+        let upper = i.to_ascii_uppercase();
+        upper.contains("USBSTOR") || upper.contains("USB\\") || upper.starts_with("USB")
+    }) {
+        return DeviceKind::UsbDisk;
+    }
     if descriptor_type == 7 {
-        // FILE_DEVICE_DISK
-        if instance_id.is_some_and(|i| i.to_ascii_uppercase().contains("USB")) {
-            return DeviceKind::UsbDisk;
-        }
+        // FILE_DEVICE_DISK spoza USB (NVMe/SATA raportowane jako Unknown).
         return DeviceKind::Unknown;
     }
     DeviceKind::Unknown
@@ -913,14 +980,7 @@ impl DeviceProvider for WindowsProvider {
                     .then_some(rem_buf[0] != 0);
             let removable = removable_prop.unwrap_or(drive_type == DRIVE_REMOVABLE);
 
-            let mut desc_buf = vec![0u8; 1024];
-            let descriptor_ok =
-                query_storage_property(handle.get(), 0 /* StorageDeviceProperty */, &mut desc_buf);
-            let descriptor = if descriptor_ok {
-                parse_storage_descriptor(&desc_buf)
-            } else {
-                StorageDescriptorInfo::default()
-            };
+            let mut descriptor = query_storage_descriptor(handle.get());
             // Bajty RemovableMedia z deskryptora to drugi, niezależny sygnał wymienialności.
             let removable = removable || descriptor.removable_media;
             if !removable && !self.show_all_storage {
@@ -972,6 +1032,22 @@ impl DeviceProvider for WindowsProvider {
 
             let instance_id = disk_number
                 .and_then(|n| instance_by_disk.get(&n).cloned());
+
+            // Fallback producent/model z instance ID, gdy deskryptor ich nie podaje
+            // (częste u tanich pendrive'ów USB — inaczej UI pokazuje generyczną nazwę).
+            if descriptor.vendor.is_none() || descriptor.product.is_none() {
+                let (inst_vendor, inst_product) = instance_id
+                    .as_deref()
+                    .map(instance_id_vendor_product)
+                    .unwrap_or_default();
+                if descriptor.vendor.is_none() {
+                    descriptor.vendor = inst_vendor;
+                }
+                if descriptor.product.is_none() {
+                    descriptor.product = inst_product;
+                }
+            }
+
             let kind = classify_device(
                 descriptor.vendor.as_deref(),
                 descriptor.product.as_deref(),
@@ -1032,6 +1108,7 @@ impl DeviceProvider for WindowsProvider {
                     let display_name = device_display_name(
                         rec.vendor.as_deref(),
                         rec.product.as_deref(),
+                        Some(rec.volume.label.as_str()),
                         &letters,
                     );
                     devices.push(Device {
@@ -1313,13 +1390,27 @@ impl DeviceProvider for WindowsProvider {
 }
 
 /// Nazwa początkowa urządzenia: model producenta z literą dysku, np. „SanDisk Ultra (E:)”.
-fn device_display_name(vendor: Option<&str>, product: Option<&str>, letter: &str) -> String {
-    let technical = match (vendor, product) {
+/// Gdy deskryptor i instance ID nie dają producenta/modelu, używamy etykiety wolumenu
+/// (tak robi Safely Remove — użytkownik widzi swoją nazwę pendrive'a, nie generyk).
+fn device_display_name(
+    vendor: Option<&str>,
+    product: Option<&str>,
+    volume_label: Option<&str>,
+    letter: &str,
+) -> String {
+    let mut technical = match (vendor, product) {
         (Some(v), Some(p)) if !p.trim().is_empty() => format!("{v} {p}").trim().to_owned(),
         (_, Some(p)) if !p.trim().is_empty() => p.to_owned(),
         (Some(v), _) if !v.trim().is_empty() => v.to_owned(),
         _ => String::new(),
     };
+    if technical.trim().is_empty() {
+        technical = volume_label
+            .map(|l| l.trim())
+            .filter(|l| !l.is_empty())
+            .unwrap_or("")
+            .to_owned();
+    }
     if technical.is_empty() {
         if letter.is_empty() {
             "USB Mass Storage Device".to_owned()
@@ -1430,6 +1521,36 @@ mod tests {
             DeviceKind::UsbDisk
         );
         assert_eq!(classify_device(None, None, Some("SCSI\\DISK"), 7), DeviceKind::Unknown);
+        // Pusty deskryptor (DeviceType 0), ale instancja USBSTOR — to wciąż dysk USB.
+        assert_eq!(
+            classify_device(None, None, Some("USBSTOR\\DISK&VEN_GENERIC&PROD_FLASH"), 0),
+            DeviceKind::UsbDisk
+        );
+    }
+
+    #[test]
+    fn parses_instance_id_tokens_and_label_fallback() {
+        let (vendor, product) = instance_id_vendor_product(
+            "USBSTOR\\DISK&VEN_SANDISK&PROD_ULTRA&REV_1.00\\4C530001&0",
+        );
+        assert_eq!(vendor.as_deref(), Some("SANDISK"));
+        assert_eq!(product.as_deref(), Some("ULTRA"));
+
+        // Brak producenta/modelu -> nazwa z etykiety wolumenu (priorytet przed generykiem).
+        assert_eq!(
+            device_display_name(None, None, Some("PENDRIVE"), "E"),
+            "PENDRIVE (E:)"
+        );
+        // Producent/model wygrywają z etykietą.
+        assert_eq!(
+            device_display_name(Some("SanDisk"), Some("Ultra"), Some("PENDRIVE"), "E"),
+            "SanDisk Ultra (E:)"
+        );
+        // Wszystko puste -> generyk jak dawniej.
+        assert_eq!(
+            device_display_name(None, None, Some(""), "E"),
+            "USB Mass Storage Device (E:)"
+        );
     }
 
     #[test]

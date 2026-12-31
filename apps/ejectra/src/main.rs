@@ -323,10 +323,13 @@ impl eframe::App for EjectraApp {
             .and_then(|id| self.devices.iter().find(|d| &d.id == id))
             .map(|d| d.kind == DeviceKind::UsbCardReader)
             .unwrap_or(false);
+        // Własne ramki paneli muszą brać kolor z motywu — goły Frame::new() jest
+        // przezroczysty i pasek przebijał ciemnym tłem okna (ciemne na jasnym motywie).
+        let panel_fill = ctx.style().visuals.panel_fill;
 
         // Stopka: provider, gorący klawisz i wybór motywu (etykieta PRZED listą rozwijaną).
         egui::TopBottomPanel::bottom("footer")
-            .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 6)))
+            .frame(egui::Frame::new().fill(panel_fill).inner_margin(egui::Margin::symmetric(12, 6)))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(
@@ -367,7 +370,7 @@ impl eframe::App for EjectraApp {
         if let (Some(sel_id), Some(owners)) = (selected_id.clone(), locks_for_selected) {
             egui::TopBottomPanel::bottom("locks")
                 .frame(
-                    egui::Frame::new().inner_margin(egui::Margin::same(12)),
+                    egui::Frame::new().fill(panel_fill).inner_margin(egui::Margin::same(12)),
                 )
                 .show(ctx, |ui| {
                     ui.strong("Co trzyma to urządzenie?");
@@ -450,7 +453,7 @@ impl eframe::App for EjectraApp {
 
         // --- Nagłówek: ikona + tytuł, pasek akcji i linia statusu ---
         egui::TopBottomPanel::top("header")
-            .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 10)))
+            .frame(egui::Frame::new().fill(panel_fill).inner_margin(egui::Margin::symmetric(12, 10)))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     drive_icon(ui, DeviceKind::UsbDisk, 40.0, true);
@@ -511,6 +514,7 @@ impl eframe::App for EjectraApp {
                         .corner_radius(egui::CornerRadius::same(8))
                         .inner_margin(egui::Margin::same(10))
                         .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
                             ui.horizontal(|ui| {
                                 ui.label(
                                     egui::RichText::new(
@@ -568,6 +572,7 @@ impl eframe::App for EjectraApp {
                         .corner_radius(egui::CornerRadius::same(8))
                         .inner_margin(egui::Margin::same(10))
                         .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
                             ui.horizontal(|ui| {
                                 drive_icon(ui, device.kind, 38.0, device.media_present);
                                 ui.vertical(|ui| {
@@ -687,6 +692,7 @@ impl eframe::App for EjectraApp {
                             .corner_radius(egui::CornerRadius::same(8))
                             .inner_margin(egui::Margin::same(10))
                             .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
                                 ui.horizontal(|ui| {
                                     drive_icon(ui, device.kind, 30.0, device.media_present);
                                     ui.vertical(|ui| {
