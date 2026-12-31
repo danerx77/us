@@ -35,6 +35,7 @@ type EguiResult<T> = Result<T, Box<dyn std::error::Error>>;
 enum Command {
     Refresh,
     SetShowAll(bool),
+    HideDevice(String),
     Eject {
         id: DeviceId,
         opts: EjectOptions,
@@ -133,7 +134,7 @@ fn send_locks(provider: &dyn DeviceProvider, id: &DeviceId, tx: &Sender<Message>
 /// Pętla workera: komendy po żądanie + okresowy rescan (na wypadek zgubionego WM_DEVICECHANGE).
 fn worker_loop(
     mut provider: Box<dyn DeviceProvider>,
-    config: Config,
+    mut config: Config,
     rx: Receiver<Command>,
     tx: Sender<Message>,
 ) {
@@ -153,6 +154,13 @@ fn worker_loop(
         match command {
             Command::SetShowAll(show_all) => {
                 provider.set_show_all_storage_devices(show_all);
+                let found = refresh(&*provider, &config, &tx);
+                notify_new_devices(found, &mut known_device_ids, &mut primed, &tx);
+            }
+            Command::HideDevice(id) => {
+                if !config.hidden_device_ids.iter().any(|h| h == &id) {
+                    config.hidden_device_ids.push(id);
+                }
                 let found = refresh(&*provider, &config, &tx);
                 notify_new_devices(found, &mut known_device_ids, &mut primed, &tx);
             }
@@ -256,6 +264,8 @@ struct EjectraApp {
     window_visible: bool,
     /// Wymuszone wyjście z aplikacji (menu zasobnika / przycisk Zakończ): X nie chowa wtedy do zasobnika.
     force_quit: bool,
+    /// Czy bieżący widok to ciemny popup przy zasobniku (wymuszony ciemny motyw).
+    popup_dark: bool,
     _tray: Option<tray::Tray>,
     _hotkey_registration: Option<hotkey::HotkeyRegistration>,
 }
@@ -300,6 +310,7 @@ impl EjectraApp {
             busy: true,
             window_visible: true,
             force_quit: false,
+            popup_dark: false,
             _tray: tray_icon,
             _hotkey_registration: hotkey_registration,
         };
@@ -328,6 +339,18 @@ impl EjectraApp {
             "Bezpiecznie odłącz"
         }
     }
+
+    /// Ukrywa urządzenie z listy/popupu (odpowiednik „Hide device from the tray menu”).
+    fn hide_device(&mut self, id: &DeviceId) {
+        if !self.config.hidden_device_ids.iter().any(|h| h == &id.0) {
+            self.config.hidden_device_ids.push(id.0.clone());
+        }
+        if let Err(err) = self.config.save(&default_config_path()) {
+            self.status = format!("Nie udało się zapisać konfiguracji: {err}");
+        }
+        self.selected = None;
+        self.send(Command::HideDevice(id.0.clone()));
+    }
 }
 
 impl eframe::App for EjectraApp {
@@ -343,6 +366,15 @@ impl eframe::App for EjectraApp {
             tray::set_window_visible(true);
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
             self.send(Command::Refresh);
+        }
+        // Popup przy zasobniku zawsze ciemny (jak Safely Remove/Zentimo), niezależnie
+        // od motywu głównego okna; po ukryciu wracamy do motywu z konfiguracji.
+        if tray::popup_mode() && !self.popup_dark {
+            ctx.set_visuals(egui::Visuals::dark());
+            self.popup_dark = true;
+        } else if !tray::popup_mode() && self.popup_dark {
+            apply_theme(ctx, self.config.theme);
+            self.popup_dark = false;
         }
         if hotkey::poll_pressed() {
             self.window_visible = true;
@@ -702,7 +734,7 @@ impl eframe::App for EjectraApp {
                     } else {
                         ui.visuals().faint_bg_color
                     };
-                    egui::Frame::new()
+                    let card = egui::Frame::new()
                         .fill(fill)
                         .corner_radius(egui::CornerRadius::same(8))
                         .inner_margin(egui::Margin::same(10))
@@ -723,12 +755,42 @@ impl eframe::App for EjectraApp {
                                         self.selected = Some(device.id.clone());
                                     }
                                     let letters = device.letters_label();
-                                    let second = if letters.is_empty() {
-                                        device.kind.label_pl().to_owned()
-                                    } else {
-                                        format!("{} • {}", device.kind.label_pl(), letters)
-                                    };
-                                    ui.label(egui::RichText::new(second).weak().small());
+                                    let vol_label = device
+                                        .primary_volume()
+                                        .map(|v| v.label.trim())
+                                        .filter(|l| !l.is_empty())
+                                        .unwrap_or_default();
+                                    ui.horizontal(|ui| {
+                                        if !letters.is_empty() {
+                                            ui.label(egui::RichText::new(letters).strong());
+                                        }
+                                        if !vol_label.is_empty() {
+                                            ui.label(
+                                                egui::RichText::new(format!("[{vol_label}]"))
+                                                    .weak(),
+                                            );
+                                        }
+                                        if letters.is_empty() && vol_label.is_empty() {
+                                            ui.label(
+                                                egui::RichText::new(device.kind.label_pl())
+                                                    .weak()
+                                                    .small(),
+                                            );
+                                        }
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                if device.total_bytes() > 0 {
+                                                    ui.label(
+                                                        egui::RichText::new(format_size(
+                                                            device.total_bytes(),
+                                                        ))
+                                                        .weak(),
+                                                    );
+                                                }
+                                            },
+                                        );
+                                    });
                                     if !device.media_present {
                                         ui.label(
                                             egui::RichText::new("Brak nośnika w czytniku")
@@ -738,7 +800,9 @@ impl eframe::App for EjectraApp {
                                     }
                                 });
                             });
-                            // Wiersze wolumenów: litera • system plików • wolne z całości.
+                            // Wiersze wolumenów (tylko przy wielu partycjach — pojedynczy
+                            // wolumen opisują już litera/etykieta/rozmiar powyżej).
+                            if device.volumes.len() > 1 {
                             for volume in &device.volumes {
                                 let place = volume
                                     .letter
@@ -768,6 +832,7 @@ impl eframe::App for EjectraApp {
                                 };
                                 ui.label(egui::RichText::new(detail).small().weak());
                             }
+                            }
                             if device.total_bytes() > 0 {
                                 let frac = device_used_fraction(device);
                                 let percent = (frac * 100.0).round() as u32;
@@ -781,8 +846,8 @@ impl eframe::App for EjectraApp {
                                 ui.add(
                                     egui::ProgressBar::new(frac)
                                         .desired_width(ui.available_width())
-                                        .fill(bar_color)
-                                        .text(format!("{percent}% zajęte")),
+                                        .desired_height(6.0)
+                                        .fill(bar_color),
                                 );
                             }
                             if is_selected {
@@ -813,6 +878,53 @@ impl eframe::App for EjectraApp {
                                 });
                             }
                         });
+                    // Menu prawego przycisku na urządzeniu (jak w Safely Remove).
+                    card.response.context_menu(|ui| {
+                        let can_act = !self.busy && !self.demo_preview;
+                        if ui
+                            .add_enabled(can_act, egui::Button::new("Bezpiecznie odłącz"))
+                            .clicked()
+                        {
+                            let id = device.id.clone();
+                            self.send_eject(id);
+                            ui.close_menu();
+                        }
+                        if can_act
+                            && device.primary_volume().and_then(|v| v.root_path()).is_some()
+                            && ui.button("Otwórz urządzenie").clicked()
+                        {
+                            if let Some(root) =
+                                device.primary_volume().and_then(|v| v.root_path())
+                            {
+                                open_in_file_manager(&root);
+                            }
+                            ui.close_menu();
+                        }
+                        if can_act && ui.button("Pokaż blokady").clicked() {
+                            let id = device.id.clone();
+                            self.send(Command::Locks(id));
+                            ui.close_menu();
+                        }
+                        ui.separator();
+                        if !self.demo_preview
+                            && ui.button("Ukryj z menu zasobnika").clicked()
+                        {
+                            let id = device.id.clone();
+                            self.hide_device(&id);
+                            ui.close_menu();
+                        }
+                        if ui.button("Właściwości...").clicked() {
+                            self.status = format!(
+                                "{} • producent: {} • model: {} • serial: {} • typ: {}",
+                                device.display_name,
+                                device.vendor.as_deref().unwrap_or("-"),
+                                device.product.as_deref().unwrap_or("-"),
+                                device.serial.as_deref().unwrap_or("-"),
+                                device.kind.label_pl()
+                            );
+                            ui.close_menu();
+                        }
+                    });
                 }
 
                 if !stopped.is_empty() && !self.demo_preview {
@@ -886,9 +998,24 @@ impl eframe::App for EjectraApp {
                 egui::ViewportId::from_hash_of("ejectra-toast"),
                 builder,
                 |ctx, _class| {
-                    egui::CentralPanel::default().show(ctx, |ui| {
-                        ui.add_space(4.0);
-                        ui.label(egui::RichText::new(toast_text).strong());
+                    egui::CentralPanel::default()
+                        .frame(
+                            egui::Frame::new()
+                                .fill(egui::Color32::from_rgb(30, 30, 30))
+                                .corner_radius(egui::CornerRadius::same(10))
+                                .inner_margin(egui::Margin::same(12))
+                                .stroke(egui::Stroke::new(
+                                    1.0,
+                                    egui::Color32::from_gray(90),
+                                )),
+                        )
+                        .show(ctx, |ui| {
+                        ui.add_space(2.0);
+                        ui.label(
+                            egui::RichText::new(toast_text.clone())
+                                .strong()
+                                .color(egui::Color32::from_rgb(170, 255, 190)),
+                        );
                         ui.add_space(6.0);
                         ui.horizontal(|ui| {
                             if toast_id.is_some()

@@ -22,6 +22,14 @@ static WINDOW_VISIBLE: AtomicBool = AtomicBool::new(true);
 static FORCE_QUIT: AtomicBool = AtomicBool::new(false);
 /// Żądanie odświeżenia listy z menu zasobnika (obsługiwane w `update`).
 static REFRESH_REQUESTED: AtomicBool = AtomicBool::new(false);
+/// Czy okno zostało pokazane z zasobnika (popup) — główny panel jest wtedy ciemny,
+/// jak stopping menu Safely Remove / Zentimo, niezależnie od motywu okna głównego.
+static POPUP_MODE: AtomicBool = AtomicBool::new(false);
+
+/// Czy bieżące pokazanie okna przyszło z ikony zasobnika (tryb popup).
+pub fn popup_mode() -> bool {
+    POPUP_MODE.load(Ordering::SeqCst)
+}
 
 /// Czy zażądano wymuszonego wyjścia z menu zasobnika.
 pub fn force_quit_requested() -> bool {
@@ -31,6 +39,9 @@ pub fn force_quit_requested() -> bool {
 /// Synchronizuje lustro widoczności okna (wywoływane z `main.rs` przy X, hotkeyu itd.).
 pub fn set_window_visible(visible: bool) {
     WINDOW_VISIBLE.store(visible, Ordering::SeqCst);
+    if !visible {
+        POPUP_MODE.store(false, Ordering::SeqCst);
+    }
 }
 
 /// Pobiera (i zeruje) żądanie odświeżenia z menu zasobnika.
@@ -42,6 +53,7 @@ pub fn take_refresh_requested() -> bool {
 /// (współrzędne fizyczne z wydarzenia Win32 przeliczamy na punkty egui przez DPI).
 fn show_popup(ctx: &egui::Context, click_pos: Option<(f64, f64)>) {
     WINDOW_VISIBLE.store(true, Ordering::SeqCst);
+    POPUP_MODE.store(true, Ordering::SeqCst);
     if let Some((x, y)) = click_pos {
         let ppp = ctx.pixels_per_point();
         let size = egui::vec2(400.0, 480.0);
@@ -59,6 +71,7 @@ fn show_popup(ctx: &egui::Context, click_pos: Option<(f64, f64)>) {
 fn toggle_window(ctx: &egui::Context, click_pos: Option<(f64, f64)>) {
     let was_visible = WINDOW_VISIBLE.fetch_xor(true, Ordering::SeqCst);
     if was_visible {
+        POPUP_MODE.store(false, Ordering::SeqCst);
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
         ctx.request_repaint();
     } else {
