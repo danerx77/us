@@ -34,6 +34,7 @@ type EguiResult<T> = Result<T, Box<dyn std::error::Error>>;
 
 enum Command {
     Refresh,
+    SetShowAll(bool),
     Eject {
         id: DeviceId,
         opts: EjectOptions,
@@ -89,7 +90,7 @@ fn send_locks(provider: &dyn DeviceProvider, id: &DeviceId, tx: &Sender<Message>
 
 /// Pętla workera: komendy po żądanie + okresowy rescan (na wypadek zgubionego WM_DEVICECHANGE).
 fn worker_loop(
-    provider: Box<dyn DeviceProvider>,
+    mut provider: Box<dyn DeviceProvider>,
     config: Config,
     rx: Receiver<Command>,
     tx: Sender<Message>,
@@ -105,6 +106,10 @@ fn worker_loop(
             Err(RecvTimeoutError::Disconnected) => break,
         };
         match command {
+            Command::SetShowAll(show_all) => {
+                provider.set_show_all_storage_devices(show_all);
+                refresh(&*provider, &config, &tx);
+            }
             Command::Refresh => refresh(&*provider, &config, &tx),
             Command::Eject { id, opts } => match provider.eject(&id, &opts) {
                 Ok(_) => {
@@ -268,9 +273,25 @@ impl eframe::App for EjectraApp {
         // --- Zdarzenia spoza egui: zasobnik i gorący klawisz ---
         let tray_action = self._tray.as_mut().and_then(|tray| tray.poll_action());
         match tray_action {
-            Some(tray::TrayAction::TogglePanel) => {
+            Some(tray::TrayAction::TogglePanel(click_pos)) => {
                 self.window_visible = !self.window_visible;
-                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(self.window_visible));
+                if self.window_visible {
+                    // Małe okno przy ikonie zasobnika (jak menu Safely Remove),
+                    // zamiast dużego okna w starym miejscu.
+                    if let Some((x, y)) = click_pos {
+                        let ppp = ctx.pixels_per_point();
+                        let size = egui::vec2(400.0, 480.0);
+                        let mut origin =
+                            egui::pos2(x as f32 / ppp - size.x, y as f32 / ppp - size.y - 44.0);
+                        origin.x = origin.x.max(0.0);
+                        origin.y = origin.y.max(0.0);
+                        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+                        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(origin));
+                    }
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                } else {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+                }
             }
             Some(tray::TrayAction::Refresh) => {
                 self.window_visible = true;
@@ -355,7 +376,7 @@ impl eframe::App for EjectraApp {
         egui::TopBottomPanel::bottom("footer")
             .frame(egui::Frame::new().fill(panel_fill).inner_margin(egui::Margin::symmetric(12, 6)))
             .show(ctx, |ui| {
-                ui.horizontal(|ui| {
+                ui.vertical(|ui| {
                     ui.label(
                         egui::RichText::new(format!(
                             "Provider: {}  •  Klawisz: {}  •  Zasobnik: {}",
@@ -401,7 +422,6 @@ impl eframe::App for EjectraApp {
                     });
                 });
             });
-
         // --- Panel blokad wybranego urządzenia (odpowiednik okna unlockera) ---
         if let (Some(sel_id), Some(owners)) = (selected_id.clone(), locks_for_selected) {
             egui::TopBottomPanel::bottom("locks")
@@ -528,6 +548,24 @@ impl eframe::App for EjectraApp {
                         ui.spinner();
                     }
                     ui.label(egui::RichText::new(&self.status).weak().small());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let mut show_all = self.config.show_all_storage_devices;
+                        let response = ui
+                            .checkbox(&mut show_all, "Wszystkie dyski")
+                            .on_hover_text(
+                                "Pokaż także dyski stacjonarne (SATA/NVMe) i dyski fizyczne \
+                                 bez litery — odpowiednik Display all storage devices z Safely Remove.",
+                            );
+                        if response.changed() {
+                            self.config.show_all_storage_devices = show_all;
+                            if let Err(err) = self.config.save(&default_config_path()) {
+                                self.status =
+                                    format!("Nie udało się zapisać konfiguracji: {err}");
+                            }
+                            self.send(Command::SetShowAll(show_all));
+                            self.send(Command::Refresh);
+                        }
+                    });
                 });
             });
 
@@ -953,7 +991,7 @@ fn main() -> EguiResult<()> {
         Box::new(move |cc| {
             // Ikona zasobnika powstaje dopiero TUTAJ: tray-icon/Win32 wymaga działającej
             // pętli zdarzeń na tym wątku (tworzenie przed run_native dawało niewidzialną ikonę).
-            let tray_icon = tray::install();
+            let tray_icon = tray::install(&cc.egui_ctx);
             Ok(Box::new(EjectraApp::new(
                 cc,
                 config,

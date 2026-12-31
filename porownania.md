@@ -39,7 +39,7 @@ Legenda tabeli: ✅ jest w szkielecie/planowanym core · 🟡 częściowo / faza
 * zarządzanie literami (ukrywanie wolnych slotów czytników, przypinanie liter, zakazywanie liter);
 * obsługa USB / SATA / FireWire / PCMCIA (opcja „Display all storage devices”).
 
-**Co bierzemy:** wszystko z listy w wersji Rust (menu zasobnika, nazwy/ikony, ukrywanie, hotkey globalny,
+**Co bierzemy:** wszystko z listy w wersji Rust (małe okno-panel przy ikonie zasobnika jak stopping menu, nazwy/ikony, ukrywanie, hotkey globalny,
 unlocker z delikatnym zamykaniem, return, power-off jako opcja, autorun przed/po, CLI, grupowanie partycji).
 
 **Czego nie bierzemy wprost:** zamkniętego modelu licencyjnego (trial 30 dni płatna licencja),

@@ -683,7 +683,7 @@ fn veto_type_label(code: u32) -> String {
 /// Dla każdego interfejsu dysku (`GUID_DEVINTERFACE_DISK`) otwiera ścieżkę urządzenia,
 /// pyta `IOCTL_STORAGE_GET_DEVICE_NUMBER` i wiąże numer dysku z instance ID z SetupAPI.
 /// To pozwala grupować partycje i — co ważniejsze — znaleźć devnode do `CM_Request_Device_EjectW`.
-fn disk_number_to_instance_id() -> HashMap<u32, String> {
+fn disk_number_to_instance_and_path() -> HashMap<u32, (String, String)> {
     let mut map = HashMap::new();
     let set = unsafe {
         SetupDiGetClassDevsW(
@@ -755,8 +755,11 @@ fn disk_number_to_instance_id() -> HashMap<u32, String> {
         // Pomijamy cbSize (pierwsze 2 u16).
         let device_path = wide_slice_to_string(&detail[2..]);
 
+        // Bez praw administratora fizyczny dysk często otwiera się dopiero z FILE_READ_ATTRIBUTES;
+        // zapytania storage działają przy takim uchwycie (wcześniej mapa bywała pusta).
         let Some(handle) = open_path(&device_path, GENERIC_READ | GENERIC_WRITE)
             .or_else(|| open_path(&device_path, GENERIC_READ))
+            .or_else(|| open_path(&device_path, FILE_READ_ATTRIBUTES))
         else {
             continue;
         };
@@ -782,7 +785,7 @@ fn disk_number_to_instance_id() -> HashMap<u32, String> {
             )
         };
         if inst_ok != 0 {
-            map.insert(disk_number, wide_slice_to_string(&instance_buf));
+            map.insert(disk_number, (wide_slice_to_string(&instance_buf), device_path.clone()));
         }
     }
 
@@ -940,9 +943,13 @@ impl WindowsProvider {
 }
 
 impl DeviceProvider for WindowsProvider {
+    fn set_show_all_storage_devices(&mut self, show_all: bool) {
+        self.show_all_storage = show_all;
+    }
+
     fn discover(&self) -> Result<Vec<Device>> {
         // Mapowanie numer dysku -> instance ID liczymy raz na przebieg (SetupAPI jest drogi).
-        let instance_by_disk = disk_number_to_instance_id();
+        let instance_by_disk = disk_number_to_instance_and_path();
 
         // Rekordy surowe, grupowane potem po numerze dysku fizycznego.
         struct RawVolume {
@@ -1031,7 +1038,7 @@ impl DeviceProvider for WindowsProvider {
             .map(|_| u32_at(&number_buf, 4));
 
             let instance_id = disk_number
-                .and_then(|n| instance_by_disk.get(&n).cloned());
+                .and_then(|n| instance_by_disk.get(&n).map(|(inst, _)| inst.clone()));
 
             // Fallback producent/model z instance ID, gdy deskryptor ich nie podaje
             // (częste u tanich pendrive'ów USB — inaczej UI pokazuje generyczną nazwę).
@@ -1045,6 +1052,38 @@ impl DeviceProvider for WindowsProvider {
                 }
                 if descriptor.product.is_none() {
                     descriptor.product = inst_product;
+                }
+            }
+
+            // Gdy deskryptor z wolumenu jest pusty, pytamy jeszcze przez ścieżkę interfejsu
+            // dysku (GUID_DEVINTERFACE_DISK) — to kanoniczna droga dla metadanych dysku.
+            if descriptor.vendor.is_none()
+                && descriptor.product.is_none()
+                && descriptor.serial.is_none()
+            {
+                if let Some((_, path)) =
+                    disk_number.and_then(|n| instance_by_disk.get(&n))
+                {
+                    if let Some(dhandle) = open_path(path, GENERIC_READ)
+                        .or_else(|| open_path(path, FILE_READ_ATTRIBUTES))
+                    {
+                        let by_disk = query_storage_descriptor(dhandle.get());
+                        if descriptor.vendor.is_none() {
+                            descriptor.vendor = by_disk.vendor;
+                        }
+                        if descriptor.product.is_none() {
+                            descriptor.product = by_disk.product;
+                        }
+                        if descriptor.serial.is_none() {
+                            descriptor.serial = by_disk.serial;
+                        }
+                        if descriptor.device_type == 0 {
+                            descriptor.device_type = by_disk.device_type;
+                        }
+                        if by_disk.removable_media {
+                            descriptor.removable_media = true;
+                        }
+                    }
                 }
             }
 
@@ -1130,8 +1169,81 @@ impl DeviceProvider for WindowsProvider {
             devices[idx].volumes.push(rec.volume);
         }
 
-        // Stabilna kolejność w menu zasobnika: po pierwszej literze dysku.
-        devices.sort_by_key(|d| d.letters_label());
+        // Dyski fizyczne bez żadnego wolumenu z literą (nieformatowany dysk USB,
+        // partycja bez litery, pusty czytnik kart) dokładamy z samej enumeracji
+        // interfejsów dysku — inaczej byłyby niewidoczne mimo podłączenia.
+        let covered: Vec<u32> = devices.iter().filter_map(|d| d.disk_number).collect();
+        for (num, (inst, path)) in &instance_by_disk {
+            if covered.contains(num) {
+                continue;
+            }
+            if devices
+                .iter()
+                .any(|d| d.instance_id.as_deref() == Some(inst.as_str()))
+            {
+                continue;
+            }
+            let Some(handle) = open_path(path, GENERIC_READ)
+                .or_else(|| open_path(path, FILE_READ_ATTRIBUTES))
+            else {
+                continue;
+            };
+            let mut desc = query_storage_descriptor(handle.get());
+            if desc.vendor.is_none() || desc.product.is_none() {
+                let (inst_vendor, inst_product) = instance_id_vendor_product(inst);
+                if desc.vendor.is_none() {
+                    desc.vendor = inst_vendor;
+                }
+                if desc.product.is_none() {
+                    desc.product = inst_product;
+                }
+            }
+            let mut rem_buf = [0u8; 8];
+            let removable = desc.removable_media
+                || query_storage_property(handle.get(), 1, &mut rem_buf)
+                    .then_some(rem_buf[0] != 0)
+                    .unwrap_or(false);
+            if !removable && !self.show_all_storage {
+                continue;
+            }
+            let kind = classify_device(
+                desc.vendor.as_deref(),
+                desc.product.as_deref(),
+                Some(inst.as_str()),
+                desc.device_type,
+            );
+            let fallback_label = format!("Dysk fizyczny {num}");
+            let display_name = device_display_name(
+                desc.vendor.as_deref(),
+                desc.product.as_deref(),
+                Some(fallback_label.as_str()),
+                "",
+            );
+            devices.push(Device {
+                id: DeviceId(inst.clone()),
+                display_name,
+                vendor: desc.vendor,
+                product: desc.product,
+                serial: desc.serial,
+                kind,
+                instance_id: Some(inst.clone()),
+                disk_number: Some(*num),
+                volumes: Vec::new(),
+                removable,
+                media_present: kind != DeviceKind::UsbCardReader,
+            });
+        }
+
+        // Stabilna kolejność w menu zasobnika: najpierw pozycje z literą (po literze),
+        // potem dyski bez wolumenu (po numerze dysku fizycznego).
+        devices.sort_by_key(|d| {
+            let letters = d.letters_label();
+            if letters.is_empty() {
+                format!("~{}", d.disk_number.unwrap_or(u32::MAX))
+            } else {
+                letters
+            }
+        });
         Ok(devices)
     }
 

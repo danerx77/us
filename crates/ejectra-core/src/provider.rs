@@ -51,6 +51,10 @@ pub trait DeviceProvider: Send + Sync {
         ))
     }
 
+    /// Przełącza w locie opcję „pokaż wszystkie urządzenia magazynowe”
+    /// (także stacjonarne dyski SATA/NVMe). Implementacje bez tej opcji ignorują wywołanie.
+    fn set_show_all_storage_devices(&mut self, _show_all: bool) {}
+
     /// Urządzenia odłączone w tej sesji, które można przywrócić (`return_device`).
     fn stopped_devices(&self) -> Vec<Device> {
         Vec::new()
