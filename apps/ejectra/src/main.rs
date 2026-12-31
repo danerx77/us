@@ -179,6 +179,8 @@ struct EjectraApp {
     config: Config,
     devices: Vec<Device>,
     stopped: Vec<Device>,
+    demo_preview: bool,
+    preview_devices: Vec<Device>,
     selected: Option<DeviceId>,
     locks: HashMap<DeviceId, Vec<LockOwner>>,
     /// PID-y właścicieli, dla których użytkownik zaznaczył świadomość ryzyka (przed force-kill).
@@ -220,6 +222,8 @@ impl EjectraApp {
             config,
             devices: Vec::new(),
             stopped: Vec::new(),
+            demo_preview: false,
+            preview_devices: ejectra_core::MockProvider::new().discover().unwrap_or_default(),
             selected: None,
             locks: HashMap::new(),
             terminate_armed: HashSet::new(),
@@ -309,137 +313,63 @@ impl eframe::App for EjectraApp {
         }
         ctx.request_repaint_after(Duration::from_millis(250));
 
-        // --- UI ---
-        egui::CentralPanel::default().show(ctx, |ui| {
-            ui.heading("Ejectra");
-            ui.label("Bezpieczne odłączanie USB — znajdź urządzenie, odłącz jednym kliknięciem. Blokady pokażemy z nazwy.");
-            if self.busy {
+        // --- UI: nagłówek + akcje na górze, karty urządzeń w środku, stopka na dole ---
+        let selected_id = self.selected.clone();
+        let locks_for_selected = selected_id
+            .as_ref()
+            .and_then(|id| self.locks.get(id).cloned());
+        let selected_is_reader = selected_id
+            .as_ref()
+            .and_then(|id| self.devices.iter().find(|d| &d.id == id))
+            .map(|d| d.kind == DeviceKind::UsbCardReader)
+            .unwrap_or(false);
+
+        // Stopka: provider, gorący klawisz i wybór motywu (etykieta PRZED listą rozwijaną).
+        egui::TopBottomPanel::bottom("footer")
+            .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 6)))
+            .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label(&self.status);
-                });
-            } else if !self.status.is_empty() {
-                ui.label(&self.status);
-            }
-
-            ui.horizontal(|ui| {
-                if ui.button("Odśwież").clicked() {
-                    self.send(Command::Refresh);
-                }
-                let can_eject = self.selected.is_some() && !self.busy;
-                if ui
-                    .add_enabled(can_eject, egui::Button::new("Bezpiecznie odłącz zaznaczone"))
-                    .clicked()
-                {
-                    if let Some(id) = self.selected.clone() {
-                        self.send_eject(id);
-                    }
-                }
-            });
-            ui.separator();
-
-            // Lista urządzeń (klonujemy na potrzeby borrow-checkera — lista jest mała).
-            let devices = self.devices.clone();
-            let stopped = self.stopped.clone();
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                if devices.is_empty() {
-                    ui.label("Brak urządzeń przenośnych.");
                     ui.label(
-                        "Podłącz pamięć USB lub dysk zewnętrzny. W trybie demonstracyjnym (mock) \
-                         powyższa lista pojawi się od razu.",
+                        egui::RichText::new(format!(
+                            "Provider: {}  •  Klawisz: {}",
+                            ejectra_windows::provider_kind(),
+                            if self.config.hotkey.is_empty() {
+                                "wyłączony".to_owned()
+                            } else {
+                                self.config.hotkey.clone()
+                            }
+                        ))
+                        .weak()
+                        .small(),
                     );
-                }
-                for device in &devices {
-                    let is_selected = self.selected.as_ref() == Some(&device.id);
-                    ui.group(|ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(egui::RichText::new(device.kind.glyph()).size(20.0));
-                            if ui
-                                .selectable_label(
-                                    is_selected,
-                                    egui::RichText::new(&device.display_name).strong(),
-                                )
-                                .clicked()
-                            {
-                                self.selected = Some(device.id.clone());
-                            }
-                            ui.label(device.kind.label_pl());
-                            ui.label(egui::RichText::new(device.letters_label()).strong());
-                        });
-                        let fs = device
-                            .primary_volume()
-                            .map(|v| v.filesystem.as_str())
-                            .unwrap_or("?");
-                        ui.label(format!(
-                            "{} • {} • zajętość wolumenu głównego: {}%",
-                            fs,
-                            format_size(device.total_bytes()),
-                            (device
-                                .primary_volume()
-                                .map(|v| v.used_fraction() * 100.0)
-                                .unwrap_or(0.0)) as u32
-                        ));
-                        if let Some(volume) = device.primary_volume() {
-                            if volume.total_bytes > 0 {
-                                ui.add(egui::ProgressBar::new(volume.used_fraction()));
-                            }
-                        }
-                        if is_selected {
-                            ui.horizontal(|ui| {
-                                let label = Self::eject_button_label(device);
-                                if !self.busy
-                                    && ui.button(label).clicked()
-                                {
-                                    let id = device.id.clone();
-                                    self.send_eject(id);
-                                }
-                                if !self.busy
-                                    && ui.button("Otwórz w Eksploratorze").clicked()
-                                {
-                                    if let Some(root) =
-                                        device.primary_volume().and_then(|v| v.root_path())
-                                    {
-                                        open_in_file_manager(&root);
-                                    }
-                                }
-                                if !self.busy && ui.button("Pokaż blokady").clicked() {
-                                    let id = device.id.clone();
-                                    self.send(Command::Locks(id));
-                                }
-                                // Podpowiedź jak w Safely Remove: ukrywanie z menu zasobnika.
-                                ui.label(
-                                    egui::RichText::new("(ukrywanie urządzeń: config.toml)")
-                                        .weak(),
-                                );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let mut theme = self.config.theme;
+                        egui::ComboBox::from_id_salt("theme")
+                            .selected_text(theme_label(theme))
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut theme, ThemePref::System, "System (Windows)");
+                                ui.selectable_value(&mut theme, ThemePref::Dark, "Ciemny");
+                                ui.selectable_value(&mut theme, ThemePref::Light, "Jasny");
                             });
+                        ui.label(egui::RichText::new("Motyw:").small());
+                        if theme != self.config.theme {
+                            self.config.theme = theme;
+                            apply_theme(ui.ctx(), theme);
+                            if let Err(err) = self.config.save(&default_config_path()) {
+                                self.status = format!("Nie udało się zapisać konfiguracji: {err}");
+                            }
                         }
                     });
-                }
-
-                if !stopped.is_empty() {
-                    ui.separator();
-                    ui.strong("Zatrzymane, ale nadal w porcie — możesz przywrócić:");
-                    for device in &stopped {
-                        ui.horizontal(|ui| {
-                            ui.label(format!(
-                                "{} {} {}",
-                                device.kind.glyph(),
-                                device.display_name,
-                                device.letters_label()
-                            ));
-                            if !self.busy && ui.button("Przywróć urządzenie").clicked() {
-                                let id = device.id.clone();
-                                self.send(Command::Return(id));
-                            }
-                        });
-                    }
-                }
+                });
             });
 
-            // --- Panel blokad wybranego urządzenia (odpowiednik okna unlockera) ---
-            if let Some(selected_id) = self.selected.clone() {
-                if let Some(owners) = self.locks.get(&selected_id).cloned() {
-                    ui.separator();
+        // --- Panel blokad wybranego urządzenia (odpowiednik okna unlockera) ---
+        if let (Some(sel_id), Some(owners)) = (selected_id.clone(), locks_for_selected) {
+            egui::TopBottomPanel::bottom("locks")
+                .frame(
+                    egui::Frame::new().inner_margin(egui::Margin::same(12)),
+                )
+                .show(ctx, |ui| {
                     ui.strong("Co trzyma to urządzenie?");
                     if owners.is_empty() {
                         ui.label(
@@ -447,86 +377,459 @@ impl eframe::App for EjectraApp {
                              Uwaga: pliki mapowane w pamięci i uchwyty jądrowe mogą pozostać niewidoczne.",
                         );
                     } else {
-                        for owner in &owners {
-                            ui.horizontal(|ui| {
-                                ui.label(format!(
-                                    "{} (PID {})",
-                                    owner.process_name, owner.pid
-                                ));
-                                ui.label(egui::RichText::new(owner.source.label_pl()).weak());
-                                if owner.can_close_gracefully && !self.busy {
-                                    if ui.button("Zamknij delikatnie").clicked() {
-                                        self.send(Command::SoftClose {
-                                            device_id: selected_id.clone(),
-                                            owner: owner.clone(),
-                                        });
+                        egui::ScrollArea::vertical()
+                            .max_height(180.0)
+                            .show(ui, |ui| {
+                                for owner in &owners {
+                                    ui.horizontal(|ui| {
+                                        ui.label(
+                                            egui::RichText::new(format!(
+                                                "{} (PID {})",
+                                                owner.process_name, owner.pid
+                                            ))
+                                            .strong(),
+                                        );
+                                        ui.label(
+                                            egui::RichText::new(owner.source.label_pl()).weak(),
+                                        );
+                                        if owner.can_close_gracefully && !self.busy && !self.demo_preview {
+                                            if ui.button("Zamknij delikatnie").clicked() {
+                                                self.send(Command::SoftClose {
+                                                    device_id: sel_id.clone(),
+                                                    owner: owner.clone(),
+                                                });
+                                            }
+                                        }
+                                    });
+                                    if let Some(path) = &owner.path {
+                                        ui.label(
+                                            egui::RichText::new(format!("plik: {}", path.display()))
+                                                .weak()
+                                                .small(),
+                                        );
                                     }
+                                    // Force-kill WYŁĄCZNIE po świadomym zaznaczeniu ryzyka.
+                                    let mut armed = self.terminate_armed.contains(&owner.pid);
+                                    if ui
+                                        .checkbox(
+                                            &mut armed,
+                                            format!(
+                                                "Rozumiem ryzyko: zakończenie {} może utracić niezapisane dane",
+                                                owner.process_name
+                                            ),
+                                        )
+                                        .changed()
+                                    {
+                                        if armed {
+                                            self.terminate_armed.insert(owner.pid);
+                                        } else {
+                                            self.terminate_armed.remove(&owner.pid);
+                                        }
+                                    }
+                                    if armed && !self.busy && !self.demo_preview {
+                                        if ui
+                                            .add(colored_button(
+                                                &format!("Zakończ proces {}", owner.process_name),
+                                                egui::Color32::from_rgb(180, 40, 40),
+                                                true,
+                                            ))
+                                            .clicked()
+                                        {
+                                            self.send(Command::Terminate {
+                                                device_id: sel_id.clone(),
+                                                owner: owner.clone(),
+                                            });
+                                        }
+                                    }
+                                    ui.separator();
                                 }
                             });
-                            if let Some(path) = &owner.path {
-                                ui.label(format!("   plik: {}", path.display()));
-                            }
-                            // Force-kill WYŁĄCZNIE po świadomym zaznaczeniu ryzyka.
-                            let mut armed = self.terminate_armed.contains(&owner.pid);
-                            if ui
-                                .checkbox(
-                                    &mut armed,
-                                    format!(
-                                        "Rozumiem ryzyko: zakończenie {} może utracić niezapisane dane",
-                                        owner.process_name
-                                    ),
-                                )
-                                .changed()
-                            {
-                                if armed {
-                                    self.terminate_armed.insert(owner.pid);
-                                } else {
-                                    self.terminate_armed.remove(&owner.pid);
-                                }
-                            }
-                            if armed && !self.busy {
-                                if ui.button(format!("Zakończ proces {}", owner.process_name)).clicked() {
-                                    self.send(Command::Terminate {
-                                        device_id: selected_id.clone(),
-                                        owner: owner.clone(),
-                                    });
-                                }
+                    }
+                });
+        }
+
+        // --- Nagłówek: ikona + tytuł, pasek akcji i linia statusu ---
+        egui::TopBottomPanel::top("header")
+            .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 10)))
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    drive_icon(ui, DeviceKind::UsbDisk, 40.0, true);
+                    ui.vertical(|ui| {
+                        ui.label(egui::RichText::new("Ejectra").size(19.0).strong());
+                        ui.label(
+                            egui::RichText::new("Bezpieczne odłączanie napędów USB")
+                                .weak()
+                                .small(),
+                        );
+                    });
+                });
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Odśwież").clicked() {
+                        self.send(Command::Refresh);
+                    }
+                    let can_eject =
+                        self.selected.is_some() && !self.busy && !self.demo_preview;
+                    let label = if selected_is_reader {
+                        "Wysuń kartę"
+                    } else {
+                        "Bezpiecznie odłącz"
+                    };
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.add_enabled(can_eject, primary_button(label, can_eject)).clicked() {
+                            if let Some(id) = self.selected.clone() {
+                                self.send_eject(id);
                             }
                         }
-                    }
-                }
-            }
-
-            ui.separator();
-            ui.horizontal(|ui| {
-                ui.label(format!(
-                    "Provider: {} • klawisz: {}",
-                    ejectra_windows::provider_kind(),
-                    if self.config.hotkey.is_empty() {
-                        "wyłączony".to_owned()
-                    } else {
-                        self.config.hotkey.clone()
-                    }
-                ));
-                // Zmiana motywu — zapisujemy do konfiguracji od razu.
-                let mut theme = self.config.theme;
-                egui::ComboBox::from_label("Motyw")
-                    .selected_text(theme_label(theme))
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut theme, ThemePref::System, "System (Windows)");
-                        ui.selectable_value(&mut theme, ThemePref::Dark, "Ciemny");
-                        ui.selectable_value(&mut theme, ThemePref::Light, "Jasny");
                     });
-                if theme != self.config.theme {
-                    self.config.theme = theme;
-                    apply_theme(ui.ctx(), theme);
-                    if let Err(err) = self.config.save(&default_config_path()) {
-                        self.status = format!("Nie udało się zapisać konfiguracji: {err}");
+                });
+                ui.add_space(2.0);
+                ui.horizontal(|ui| {
+                    if self.busy {
+                        ui.spinner();
+                    }
+                    ui.label(egui::RichText::new(&self.status).weak().small());
+                });
+            });
+
+        // --- Lista urządzeń: karty jak w menu Safely Remove ---
+        egui::CentralPanel::default().show(ctx, |ui| {
+            // Klonujemy na potrzeby borrow-checkera — lista jest mała.
+            let devices = if self.demo_preview {
+                self.preview_devices.clone()
+            } else {
+                self.devices.clone()
+            };
+            let stopped = self.stopped.clone();
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+                ui.add_space(4.0);
+
+                if self.demo_preview {
+                    egui::Frame::new()
+                        .fill(ui.visuals().faint_bg_color)
+                        .rounding(egui::Rounding::same(8.0))
+                        .inner_margin(egui::Margin::same(10))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    egui::RichText::new(
+                                        "Podgląd demonstracyjny (mock) — przyciski akcji są wyłączone.",
+                                    )
+                                    .small(),
+                                );
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if ui.button("Pokaż prawdziwe urządzenia").clicked() {
+                                            self.demo_preview = false;
+                                            self.selected = None;
+                                        }
+                                    },
+                                );
+                            });
+                        });
+                }
+
+                if devices.is_empty() && !self.demo_preview {
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(30.0);
+                        drive_icon(ui, DeviceKind::Unknown, 72.0, false);
+                        ui.add_space(12.0);
+                        ui.label(
+                            egui::RichText::new("Brak podłączonych napędów")
+                                .size(17.0)
+                                .strong(),
+                        );
+                        ui.add_space(4.0);
+                        ui.label("Podłącz pamięć USB, kartę pamięci albo dysk zewnętrzny.");
+                        ui.label(
+                            egui::RichText::new(
+                                "Urządzenie pojawi się tutaj automatycznie po podłączeniu.",
+                            )
+                            .weak(),
+                        );
+                        ui.add_space(10.0);
+                        if ui.button("Pokaż podgląd demonstracyjny").clicked() {
+                            self.demo_preview = true;
+                        }
+                    });
+                }
+
+                for device in &devices {
+                    let is_selected = self.selected.as_ref() == Some(&device.id);
+                    let fill = if is_selected {
+                        ui.visuals().selection.bg_fill
+                    } else {
+                        ui.visuals().faint_bg_color
+                    };
+                    egui::Frame::new()
+                        .fill(fill)
+                        .rounding(egui::Rounding::same(8.0))
+                        .inner_margin(egui::Margin::same(10))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                drive_icon(ui, device.kind, 38.0, device.media_present);
+                                ui.vertical(|ui| {
+                                    if ui
+                                        .selectable_label(
+                                            is_selected,
+                                            egui::RichText::new(&device.display_name)
+                                                .strong()
+                                                .size(15.0),
+                                        )
+                                        .clicked()
+                                    {
+                                        self.selected = Some(device.id.clone());
+                                    }
+                                    let letters = device.letters_label();
+                                    let second = if letters.is_empty() {
+                                        device.kind.label_pl().to_owned()
+                                    } else {
+                                        format!("{} • {}", device.kind.label_pl(), letters)
+                                    };
+                                    ui.label(egui::RichText::new(second).weak().small());
+                                    if !device.media_present {
+                                        ui.label(
+                                            egui::RichText::new("Brak nośnika w czytniku")
+                                                .small()
+                                                .color(egui::Color32::from_rgb(200, 90, 40)),
+                                        );
+                                    }
+                                });
+                            });
+                            // Wiersze wolumenów: litera • system plików • wolne z całości.
+                            for volume in &device.volumes {
+                                let place = volume
+                                    .letter
+                                    .map(|c| format!("{c}:"))
+                                    .or_else(|| {
+                                        volume
+                                            .mount_point
+                                            .as_ref()
+                                            .map(|path| path.display().to_string())
+                                    })
+                                    .unwrap_or_default();
+                                let detail = if place.is_empty() {
+                                    format!(
+                                        "{} • {} wolne z {}",
+                                        volume.filesystem,
+                                        format_size(volume.free_bytes),
+                                        format_size(volume.total_bytes)
+                                    )
+                                } else {
+                                    format!(
+                                        "{} • {} • {} wolne z {}",
+                                        place,
+                                        volume.filesystem,
+                                        format_size(volume.free_bytes),
+                                        format_size(volume.total_bytes)
+                                    )
+                                };
+                                ui.label(egui::RichText::new(detail).small().weak());
+                            }
+                            if device.total_bytes() > 0 {
+                                let frac = device_used_fraction(device);
+                                let percent = (frac * 100.0).round() as u32;
+                                let bar_color = if percent >= 90 {
+                                    egui::Color32::from_rgb(215, 60, 50)
+                                } else if percent >= 75 {
+                                    egui::Color32::from_rgb(240, 160, 40)
+                                } else {
+                                    egui::Color32::from_rgb(46, 160, 90)
+                                };
+                                ui.add(
+                                    egui::ProgressBar::new(frac)
+                                        .desired_width(ui.available_width())
+                                        .fill(bar_color)
+                                        .text(format!("{percent}% zajęte")),
+                                );
+                            }
+                            if is_selected {
+                                ui.add_space(2.0);
+                                ui.horizontal(|ui| {
+                                    let can_act = !self.busy && !self.demo_preview;
+                                    let label = Self::eject_button_label(device);
+                                    if ui
+                                        .add_enabled(can_act, primary_button(label, can_act))
+                                        .clicked()
+                                    {
+                                        let id = device.id.clone();
+                                        self.send_eject(id);
+                                    }
+                                    if can_act
+                                        && ui.button("Otwórz w Eksploratorze").clicked()
+                                    {
+                                        if let Some(root) =
+                                            device.primary_volume().and_then(|v| v.root_path())
+                                        {
+                                            open_in_file_manager(&root);
+                                        }
+                                    }
+                                    if can_act && ui.button("Pokaż blokady").clicked() {
+                                        let id = device.id.clone();
+                                        self.send(Command::Locks(id));
+                                    }
+                                });
+                            }
+                        });
+                }
+
+                if !stopped.is_empty() && !self.demo_preview {
+                    ui.separator();
+                    ui.label(
+                        egui::RichText::new("Odłączone, ale nadal w porcie — możesz przywrócić:")
+                            .strong(),
+                    );
+                    for device in &stopped {
+                        egui::Frame::new()
+                            .fill(ui.visuals().faint_bg_color)
+                            .rounding(egui::Rounding::same(8.0))
+                            .inner_margin(egui::Margin::same(10))
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    drive_icon(ui, device.kind, 30.0, device.media_present);
+                                    ui.vertical(|ui| {
+                                        ui.label(
+                                            egui::RichText::new(&device.display_name).strong(),
+                                        );
+                                        let letters = device.letters_label();
+                                        if !letters.is_empty() {
+                                            ui.label(
+                                                egui::RichText::new(letters).weak().small(),
+                                            );
+                                        }
+                                    });
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            if !self.busy
+                                                && ui.button("Przywróć urządzenie").clicked()
+                                            {
+                                                let id = device.id.clone();
+                                                self.send(Command::Return(id));
+                                            }
+                                        },
+                                    );
+                                });
+                            });
                     }
                 }
+                ui.add_space(6.0);
             });
         });
     }
+}
+
+/// Główny przycisk akcji (zielony, jak „Bezpiecznie odłącz” w Safely Remove).
+fn primary_button(label: &str, enabled: bool) -> egui::Button<'static> {
+    colored_button(label, egui::Color32::from_rgb(26, 140, 72), enabled)
+}
+
+/// Przycisk z tłem kolorowym i białym napisem.
+fn colored_button(label: &str, fill: egui::Color32, enabled: bool) -> egui::Button<'static> {
+    let button = egui::Button::new(
+        egui::RichText::new(label.to_owned())
+            .strong()
+            .color(egui::Color32::WHITE),
+    )
+    .rounding(egui::Rounding::same(6.0));
+    if enabled {
+        button.fill(fill)
+    } else {
+        button
+    }
+}
+
+/// Kolor ikony napędu zależnie od rodzaju magistrali.
+fn kind_color(kind: DeviceKind, media_present: bool) -> egui::Color32 {
+    if !media_present {
+        return egui::Color32::from_gray(150);
+    }
+    match kind {
+        DeviceKind::UsbDisk => egui::Color32::from_rgb(32, 150, 92),
+        DeviceKind::SataDisk => egui::Color32::from_rgb(52, 110, 190),
+        DeviceKind::FirewireDisk => egui::Color32::from_rgb(126, 87, 194),
+        DeviceKind::UsbCardReader => egui::Color32::from_rgb(230, 126, 34),
+        DeviceKind::Optical => egui::Color32::from_gray(120),
+        DeviceKind::Unknown => egui::Color32::from_gray(110),
+    }
+}
+
+/// Mała ikona napędu rysowana kształtami egui (bez zewnętrznych zasobów):
+/// korpus w kolorze magistrali, złącze na górze, biała etykieta i dioda LED.
+fn drive_icon(ui: &mut egui::Ui, kind: DeviceKind, size_px: f32, media_present: bool) {
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(size_px, size_px), egui::Sense::hover());
+    let painter = ui.painter_at(rect);
+    let main = kind_color(kind, media_present);
+    if kind == DeviceKind::Optical {
+        painter.circle_filled(rect.center(), size_px * 0.42, egui::Color32::from_gray(205));
+        painter.circle_filled(rect.center(), size_px * 0.30, egui::Color32::from_gray(175));
+        painter.circle_filled(rect.center(), size_px * 0.13, main);
+        return;
+    }
+    painter.rect_filled(
+        rect.shrink(size_px * 0.05),
+        egui::Rounding::same(size_px * 0.16),
+        main,
+    );
+    // Złącze (góra, środek).
+    let connector = egui::Rect::from_min_size(
+        egui::pos2(
+            rect.center().x - size_px * 0.16,
+            rect.min.y + size_px * 0.01,
+        ),
+        egui::vec2(size_px * 0.32, size_px * 0.15),
+    );
+    painter.rect_filled(
+        connector,
+        egui::Rounding::same(size_px * 0.04),
+        egui::Color32::from_gray(190),
+    );
+    // Biała etykieta.
+    let label = egui::Rect::from_min_size(
+        egui::pos2(
+            rect.center().x - size_px * 0.31,
+            rect.min.y + size_px * 0.34,
+        ),
+        egui::vec2(size_px * 0.62, size_px * 0.28),
+    );
+    painter.rect_filled(
+        label,
+        egui::Rounding::same(size_px * 0.08),
+        egui::Color32::WHITE,
+    );
+    if kind == DeviceKind::UsbCardReader {
+        // Szczelina czytnika na etykiecie.
+        let slot = egui::Rect::from_min_size(
+            egui::pos2(
+                rect.center().x - size_px * 0.24,
+                rect.min.y + size_px * 0.45,
+            ),
+            egui::vec2(size_px * 0.48, size_px * 0.07),
+        );
+        painter.rect_filled(slot, egui::Rounding::same(size_px * 0.03), main);
+    }
+    // Dioda LED w prawym dolnym rogu.
+    painter.circle_filled(
+        egui::pos2(
+            rect.max.x - size_px * 0.20,
+            rect.max.y - size_px * 0.20,
+        ),
+        size_px * 0.07,
+        egui::Color32::WHITE,
+    );
+}
+
+/// Udział zajętego miejsca liczony po wszystkich wolumenach urządzenia.
+fn device_used_fraction(device: &Device) -> f32 {
+    let total = device.total_bytes();
+    if total == 0 {
+        return 0.0;
+    }
+    let free: u64 = device.volumes.iter().map(|v| v.free_bytes).sum();
+    (total.saturating_sub(free) as f32) / (total as f32)
 }
 
 fn apply_theme(ctx: &egui::Context, pref: ThemePref) {
@@ -573,7 +876,7 @@ fn format_size(bytes: u64) -> String {
     if unit == 0 {
         format!("{bytes} B")
     } else {
-        format!("{value:.1} {}", UNITS[unit])
+        format!("{} {}", format!("{value:.1}").replace('.', ","), UNITS[unit])
     }
 }
 
@@ -594,8 +897,8 @@ fn main() -> EguiResult<()> {
     let (rgba, width, height) = icon::window_icon_rgba();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([440.0, 620.0])
-            .with_min_inner_size([340.0, 460.0])
+            .with_inner_size([420.0, 560.0])
+            .with_min_inner_size([350.0, 470.0])
             .with_title("Ejectra")
             .with_icon(egui::IconData {
                 rgba,
