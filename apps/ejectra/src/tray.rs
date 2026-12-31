@@ -73,9 +73,9 @@ fn build_menu() -> Option<(
     use tray_icon::menu::{Menu, MenuItem, PredefinedMenuItem};
 
     let menu = Menu::new();
-    let show = MenuItem::new("Pokaż / ukryj panel", true, None::<&str>);
-    let refresh = MenuItem::new("Odśwież listę urządzeń", true, None::<&str>);
-    let quit = MenuItem::new("Zakończ Ejectrę", true, None::<&str>);
+    let show = MenuItem::new("Pokaż / ukryj panel", true, None);
+    let refresh = MenuItem::new("Odśwież listę urządzeń", true, None);
+    let quit = MenuItem::new("Zakończ Ejectrę", true, None);
     let ids = (show.id().clone(), refresh.id().clone(), quit.id().clone());
     menu.append(&show).ok()?;
     menu.append(&PredefinedMenuItem::separator()).ok()?;
