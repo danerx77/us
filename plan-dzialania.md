@@ -96,9 +96,14 @@ i 1 dysku USB; brak utraty danych testowych (pliki kontrolne porównane checksum
   bez okna (serwis/konsola) z czytelnym komunikatem.
 - [ ] Ograniczenia RM (brak ścieżek plików, niewidoczne mmap/uchwyty jądra) są wypisywane
   **w UI panelu blokad**, a nie tylko w dokumentacji.
-- [ ] (opcjonalnie, feature `native-handles`) prototyp tabeli uchwytów za flagą, z etykietą
-  „best effort” i testami porównawczymi RM vs NT — włączyć tylko, jeśli wnosi ścieżki plików
-  bez zauważalnej niestabilności na Win10 22H2 + Win11.
+- [ ] (opcjonalnie, feature `native-handles`) prototyp tabeli uchwytów za flagą (jak Let Go:
+  rozszerzona tabela z `NtQuerySystemInformation`, duplikowanie uchwytów, ścieżki przez
+  `GetFinalPathNameByHandle` bez chodzenia po drzewie plików), z etykietą „best effort” i testami
+  porównawczymi RM vs NT — włączyć tylko, jeśli wnosi ścieżki plików bez zauważalnej niestabilności
+  na Win10 22H2 + Win11.
+- [ ] Zasady workera z Let Go: budżety czasu na wykrywanie/inspekcję z wynikami częściowymi,
+  odczyty anulowane przed rozpoczęciem ejecta, sam eject **bez sztucznego deadline'u anulowania**,
+  po 2 s licznik upływu czasu w UI zamiast udawanego zakończenia.
 
 **Kryterium wyjścia:** scenariusz „Word trzyma plik na pendrive” rozwiązywany miękko w GUI i CLI;
 proces chroniony/serwisowy nigdy nie jest celem zamykania; brak ścieżki w RM jest jawnie zakomunikowany.
@@ -122,6 +127,10 @@ proces chroniony/serwisowy nigdy nie jest celem zamykania; brak ścieżki w RM j
 - [ ] Warianty ikony zasobnika jasna/ciemna (dopieszczenie wyglądu w zasobniku).
 - [ ] Dostępność: nawigacja klawiaturą listy (strzałki+Enter jak Safely Remove), widoczny fokus,
   etykiety PL spójne z CLI.
+- [ ] Dopieszczenie wg Let Go: dialog zakończenia procesu z **fokusem domyślnie na „Anuluj”**,
+  warianty ikony zasobnika wg motywu paska zadań (`SystemUsesLightTheme` niezależnie od motywu aplikacji)
+  oraz smoke-podglądy panelu w stanach gotowy/pusty/sprawdzanie/częściowy/wiele urządzeń
+  (bez dotykania sprzętu, możliwie ze skalowaniem 96 DPI i motywem jasnym).
 
 **Kryterium wyjścia:** nowy użytkownik bez czytania docs: hotkey/podświetlenie → odłączenie w ≤3 klikach;
 force-kill niemożliwy bez zaznaczenia ryzyka; każde okno da się zamknąć do zasobnika i wrócić zasobnikiem.

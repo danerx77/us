@@ -121,26 +121,55 @@ funkcją rdzenia GUI od początku, a TODO-typu „autorun/CLI/reconnect” są w
 
 **Jak działa (bardzo wartościowe dla nas, bo udokumentowane uczciwie):**
 
-* taca natychmiast pokazuje panel z **danych z cache**; wykrywanie i inspekcja uchwytów idą
-  w izolowanych workerach (budżety czasu: wykrywanie 8 s, inspekcja 5 s z częściowymi wynikami),
-  odświeżenie co 20 s, **jedna operacja naraz**;
+* taca natychmiast pokazuje panel z **danych z cache** (pierwszy start pokazuje postęp wykrywania,
+  kolejne otwarcia reużywają ostatniej migawki); wykrywanie i inspekcja uchwytów idą
+  w izolowanych workerach (budżety czasu: wykrywanie 8 s, inspekcja blokad 5 s z wynikami cząstkowymi),
+  odświeżenie w tle co 20 s, **jedna operacja naraz**. Odczyty są anulowane przed rozpoczęciem ejecta,
+  natomiast sam eject celowo **nie ma sztucznego terminu anulowania** — anulowane żądanie usunięcia
+  i tak nie daje gwarancji, że system go nie wykonał;
 * „In use/Reveal” pokazuje procesy z uchwytami plików, PID-y i ścieżki — z zastrzeżeniem, że to
-  wskaźnik best-effort (otwarty uchwyt może być bezczynny; mmap i uchwyty jądrowe mogą być niewidoczne);
+  wskaźnik best-effort (otwarty uchwyt może być bezczynny; mmap i uchwyty jądrowe mogą być niewidoczne,
+  inspekcja nie jest dowodem, że dysk jest nieużywany). Technicznie: natywna rozszerzona tabela uchwytów
+  (`NtQuerySystemInformation`), duplikowanie uchwytów plików do inspekcji, rozwiązywanie ścieżek przez
+  `GetFinalPathNameByHandle` bez rekurencyjnego chodzenia po plikach; układ tabeli nie jest publicznym
+  kontraktem Win32, więc jej awaria jest raportowana jako inspekcja niekompletna, nie jako czysty wynik;
 * **Soft unlink:** najpierw normalne safe-removal; przy wecie skan właścicieli → prośba o normalne
   zamknięcie aplikacji (`WM_CLOSE`), odczekanie, ponowienie. Nigdy nie zamyka cudzych uchwytów siłą
   i nie zabija procesu;
 * **Hard unlink:** odśwież właścicieli, pokaż dokładną listę do potwierdzenia, sprawdź ponownie tylko
   te procesy, zakończ wyłącznie zaakceptowane (weryfikacja czasu utworzenia procesu przeciw reuse PID;
   bez procesów krytycznych/serwisowych/Explorera), dopiero potem safe-removal. Weto po tym nadal jest porażką;
-* **cel „2 sekund”** dla bezczynnych urządzeń (szybka ścieżka bez skanu blokad), ale bez fałszowania sukcesu:
-  sukces tylko po `CR_SUCCESS` z `CM_Request_Device_Eject`; zakres: lokalne dyski wymienne z literą,
-  partycje grupowane po węźle PnP, bez sieciowych/optycznych/mountpointów katalogowych;
-* interfejs podąża za motywem Windows (`AppsUseLightTheme`), ikony rysowane natywnie, brak wymuszania administratora;
-* pierwsze publiczne wydanie jest **niepodpisane** (z checksumami) — autor to jawnie deklaruje.
+* **cel „2 sekund”** dla bezczynnych urządzeń (bezpośrednia ścieżka PnP, bez wstępnego skanu blokad);
+  po 2 s panel pokazuje upływający czas i zostaje responsywny, zamiast udawać zakończenie operacji
+  (flush sterownika, monit o zamknięcie czy inspekcja mogą potrwać dłużej). Sukces tylko po `CR_SUCCESS`
+  z `CM_Request_Device_Eject` — program nie udaje sukcesu i nie odmontowuje siłą zajętego systemu plików.
+  Zakres: lokalne dyski wymienne z literą dysku, partycje grupowane po wybranym węźle PnP (safe-removal
+  dotyczy całego urządzenia, także wolumenów bez litery); dyski wewnętrzne/systemowe wyłączone,
+  **napędów sieciowych, optycznych i mountpointów wyłącznie katalogowych celowo nie oferuje**;
+* interfejs podąża za motywem Windows (`AppsUseLightTheme`, reaguje na zmianę ustawienia bez utraty operacji),
+  ikony rysowane natywnie i rozdzielczo-niezależnie; brak wymuszania administratora (jako administrator
+  widać więcej uchwytów obcych procesów); karty urządzeń skalują się z oknem i przewijają przy długich listach,
+  dialog szczegółów ma responsywną tabelę ze skracanymi ścieżkami (pełna po najechaniu),
+  fokus klawiatury jest zawsze widoczny, a dialog hard unlink **zaczyna z fokusem na „Cancel”**;
+* ikony zasobnika mają warianty wg motywu **paska zadań** (`SystemUsesLightTheme`, niezależnie od motywu aplikacji):
+  mięta na ciemnym pasku, głęboka zieleń na jasnym; pliki `.ico` obejmują rozmiary 16–256 px
+  i da się je regenerować narzędziem `IconBuilder` z repo;
+* testy, które nie dotykają nośników: suite UI sprawdza układy minimalny/szeroki, dopasowanie tekstów akcji,
+  ostrzeżenia potwierdzeń i stany empty/loading/partial/many (też symulacja 96 DPI i motywu jasnego,
+  kontrola kontrastu), a tryb smoke `--ui-check` zapisuje podglądy panelu w pięciu stanach
+  (`ready/empty/checking/partial/many`). Suite integracyjna celowo nie wykonuje destrukcyjnych testów
+  na dowolnie podłączonych dyskach (tylko jednorazowy, disposable proces testowy);
+* pierwsze publiczne wydanie jest **niepodpisane** (z checksumami w notatkach wydania, jawnie zadeklarowane);
+  autor zapowiada też migrację z .NET 8 (poza wsparciem Microsoft) na wspierane runtime.
 
-**Co bierzemy (prawie 1:1 jako zasady):** workery i cache w GUI, soft-before-hard, weryfikację PID po czasie
-startu, brak fałszywego sukcesu, grupowanie po węźle PnP, motyw systemowy, szczere komunikaty
-o niekompletności inspekcji, podpisywanie jako warunek publikacji (u nas od razu w planie wydania).
+**Co bierzemy (prawie 1:1 jako zasady):** workery i cache w GUI (z budżetami czasu i wynikami częściowymi),
+soft-before-hard, weryfikację PID po czasie utworzenia procesu, brak fałszywego sukcesu, grupowanie po węźle PnP,
+motyw systemowy, szczere komunikaty o niekompletności inspekcji, podpisywanie jako warunek publikacji
+(u nas od razu w planie wydania). Dodatkowo z drugiej połowy README: anulowanie odczytów przed ejectem
+(z celowym brakiem deadline'u na samym ejectcie), licznik upływu czasu po 2 s, dialogi destrukcyjne
+z fokusem na „Cancel”, warianty ikony zasobnika wg motywu paska oraz smoke-podglądy UI bez sprzętu.
+**Świadomie inaczej niż Let Go:** obsługujemy też mountpointy w folderach (jak USB Disk Ejector)
+i selekcję CLI (litera/nazwa/etykieta) — Let Go celowo ogranicza zakres do wolumenów z literą.
 
 ## 6. Natywne „Bezpiecznie usuń sprzęt” (Windows) — punkt odniesienia
 
@@ -178,6 +207,7 @@ i automatyki wokół tego samego wywołania systemowego — plus obsługa kart (
 | Launcher aplikacji portable z menu | ❌ | 🟡 | ✅ | przez CLI/skróty | ❌ | ❌ | 🟡 v2 |
 | Wolumeny zaszyfrowane (VeraCrypt itp.) jako urządzenia | ❌ | 🟡 (przez autorun) | ✅ | ❌ | ❌ | ❌ | ❌ v1 → 🟡 v2 |
 | Motyw jasny/ciemny za Windows | system | 🟡 | 🟡 | ❌ | ❌ | ✅ | ✅ `AppsUseLightTheme` (szkielet) |
+| Podglądy/smoke UI w stanach empty/loading/partial bez sprzętu | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ `--ui-check` + suite UI | 🟡 inspiracja (faza 5) |
 | Bez administratora w typowym użyciu | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Własny sterownik jądrowy | n/d (system) | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ (świadomie; patrz podpisywanie) |
 | Podpis cyfrowy binarek | ✅ (Microsoft) | ✅ | ✅ | zwykle nie | niejawny | ❌ (jawnie unsigned) | 🟡 Trusted Signing (faza 7) |
