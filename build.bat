@@ -6,7 +6,7 @@ if not defined EJECTRA_BUILD_INNER (
     set "EJECTRA_BUILD_INNER=1"
     set "BUILD_LOG=%~dp0build.log"
     echo === Ejectra build %DATE% %TIME% ===> "!BUILD_LOG!"
-    echo [build.bat] Pelny zapis przebiegu trafia do: build.log
+    echo [build.bat] Pelny zapis przebiegu trafia do: !BUILD_LOG!
     call "%~f0" %* 2>&1 | powershell -NoProfile -ExecutionPolicy Bypass -Command "$input | Tee-Object -FilePath '%~dp0build.log' -Append"
     echo.
     echo [build.bat] Koniec przebiegu. Pelny zapis: build.log
@@ -134,16 +134,18 @@ goto :check_linker
 rem =====================================================================
 rem  3) IKONA (jest w repo; odtwarzamy tylko, gdy jej brakuje)
 rem =====================================================================
-if not exist "apps\ejectra\ejectra.ico" (
-    where python >nul 2>&1
-    if errorlevel 1 (
-        echo [OSTRZEZENIE] Brak apps\ejectra\ejectra.ico i brak Pythona - exe powstanie bez ikony.
-    ) else (
-        echo Generuje ikone aplikacji (scripts\generate_icon.py)...
-        python scripts\generate_icon.py
-        if errorlevel 1 echo [OSTRZEZENIE] Generowanie ikony nie powiodlo sie - exe bez ikony.
-    )
-)
+rem UWAGA: bez blokow (...) - echo z nawiasem w bloku wywala cmd
+rem bledem "... was unexpected at this time". Wersja liniowa na goto:
+if exist "apps\ejectra\ejectra.ico" goto :after_icon
+where python >nul 2>&1
+if not errorlevel 1 goto :gen_icon
+echo [OSTRZEZENIE] Brak apps\ejectra\ejectra.ico i brak Pythona - exe powstanie bez ikony.
+goto :after_icon
+:gen_icon
+echo Generuje ikone aplikacji...
+python scripts\generate_icon.py
+if errorlevel 1 echo [OSTRZEZENIE] Generowanie ikony nie powiodlo sie - exe bez ikony.
+:after_icon
 
 rem =====================================================================
 rem  4) TESTY (tylko z argumentem "test")
