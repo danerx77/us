@@ -6,7 +6,7 @@
 //! * `setupapi`: enumeracja interfejsów dysków (`GUID_DEVINTERFACE_DISK`) → mapowanie
 //!   numeru dysku na identyfikator instancji PnP.
 //! * `cfgmgr32`: `CM_Request_Device_EjectW` (odłączanie z wetami PnP), `CM_Locate_DevNodeW`,
-//!   `CM_Enable_DevNode`, `CM_Get_Parent`, `CM_Reenumerate_DevNode`, `CM_Set_DevNode_Status`.
+//!   `CM_Enable_DevNode`, `CM_Get_Parent`, `CM_Reenumerate_DevNode`, `CM_Disable_DevNode`.
 //! * `rstrtmgr`: Restart Manager — publiczna inspekcja blokad plików.
 //! * `user32`: `WM_CLOSE` do głównego okna procesu blokującego (delikatne zamknięcie).
 //! * `advapi32`: motyw Windows (`AppsUseLightTheme`).
@@ -273,12 +273,11 @@ extern "system" {
     fn CM_Enable_DevNode(dev_inst: u32, flags: u32) -> u32;
     fn CM_Get_Parent(parent_dev_inst: *mut u32, dev_inst: u32, flags: u32) -> u32;
     fn CM_Reenumerate_DevNode(dev_inst: u32, flags: u32) -> u32;
-    fn CM_Set_DevNode_Status(dev_inst: u32, flags: u32, problem: u32) -> u32;
+    fn CM_Disable_DevNode(dev_inst: u32, flags: u32) -> u32;
 }
 
-/// Flaga `CM_Set_DevNode_Status`: wyłącz devnode. Problem code: `CM_PROB_DISABLED` = 22.
-const CM_DISABLE: u32 = 0x0000_0001;
-const CM_PROB_DISABLED: u32 = 0x0000_0016;
+/// Flaga `CM_Disable_DevNode`: `CM_DISABLE_ABSOLUTE` — nie pytaj sterownika, wyłącz od razu.
+const CM_DISABLE_ABSOLUTE: u32 = 0x0000_0001;
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -304,7 +303,7 @@ struct RmProcessInfo {
 extern "system" {
     fn RmStartSession(session_handle: *mut u32, session_flags: u32, session_key: *mut u16) -> u32;
     fn RmEndSession(session_handle: u32) -> u32;
-    fn RmRegisterResourcesW(
+    fn RmRegisterResources(
         session_handle: u32,
         num_files: u32,
         files: *const *const u16,
@@ -856,7 +855,7 @@ impl WindowsProvider {
         }
     }
 
-    /// Power-off: wyłącz devnode (`CM_Set_DevNode_Status` + `CM_DISABLE`).
+    /// Power-off: wyłącz devnode (`CM_Disable_DevNode` + `CM_DISABLE_ABSOLUTE`).
     /// Urządzenie zostaje fizycznie w porcie, ale znika z systemu i gaśnie zasilanie
     /// (odpowiednik „Power off drives on stopping” z Safely Remove). Zwykle wymaga administratora.
     fn power_off_via_pnp(&self, device: &Device) -> Result<()> {
@@ -864,11 +863,11 @@ impl WindowsProvider {
             Error::Unsupported("urządzenie bez identyfikatora PnP".into())
         })?;
         let dev_inst = locate_devnode(instance)?;
-        let cr = unsafe { CM_Set_DevNode_Status(dev_inst, CM_DISABLE, CM_PROB_DISABLED) };
+        let cr = unsafe { CM_Disable_DevNode(dev_inst, CM_DISABLE_ABSOLUTE) };
         if cr == CR_SUCCESS {
             Ok(())
         } else {
-            Err(cr_to_error(cr, "CM_Set_DevNode_Status (wyłączenie urządzenia)"))
+            Err(cr_to_error(cr, "CM_Disable_DevNode (wyłączenie urządzenia)"))
         }
     }
 }
@@ -1157,7 +1156,7 @@ impl DeviceProvider for WindowsProvider {
 
         let file_ptrs: Vec<*const u16> = wide_paths.iter().map(|p| p.as_ptr()).collect();
         let rc = unsafe {
-            RmRegisterResourcesW(
+            RmRegisterResources(
                 session,
                 file_ptrs.len() as u32,
                 file_ptrs.as_ptr(),
@@ -1168,7 +1167,7 @@ impl DeviceProvider for WindowsProvider {
             )
         };
         if rc != ERROR_SUCCESS {
-            return Err(Error::win32(rc, format!("RmRegisterResourcesW zwrócił {rc}")));
+            return Err(Error::win32(rc, format!("RmRegisterResources zwrócił {rc}")));
         }
 
         let mut needed: u32 = 0;

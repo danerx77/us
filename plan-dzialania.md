@@ -218,7 +218,7 @@ dysk USB 2,5" (dwie partycje), hub USB (jeśli dostępny). Dane: wyłącznie pli
 | Ryzyko | Mitygacja w planie |
 |---|---|
 | Pierwszy build po sandboxie: drobne różnice API (egui 0.32, tray-icon 0.19, global-hotkey 0.6, FFI) | Faza 1 naprawia w izolowanych modułach; CI od razu pokazuje błędy; nie przepisujemy architektury |
-| Sygnatury części FFI (`CM_Set_DevNode_Status` flagi, kody `CR_*` poza SUCCESS/VETOED/ACCESS_DENIED) mogą wymagać korekty względem `cfgmgr32.h` | Te ścieżki są opcjonalne (power-off) albo mapowane generycznie; weryfikacja na maszynie z SDK Windows w fazie 3 |
+| Sygnatury części FFI (`CM_Disable_DevNode` flagi, kody `CR_*` poza SUCCESS/VETOED/ACCESS_DENIED) mogą wymagać korekty względem `cfgmgr32.h` | Te ścieżki są opcjonalne (power-off) albo mapowane generycznie; weryfikacja na maszynie z SDK Windows w fazie 3 |
 | Sterowniki blokujące weto (antywirusy, sync w chmurze) | Komunikacja weta z nazwą; T2/T3; brak „force” poza jawnym zakończeniem procesu |
 | SmartScreen / reputacja nowego wydawcy | Podpis Trusted Signing od 1.0 (faza 7), sumy SHA256, jawne nazywanie buildów `unsigned` do tego czasu |
 | Restart Manager nie widzi mmap/uchwytów jądra | Uczciwa etykieta best-effort w UI; natywne uchwyty tylko jako opcjonalna faza z flagą |

@@ -138,7 +138,7 @@ z `winioctl.h`: `GET_DEVICE_NUMBER = 0x2D1080`, `QUERY_PROPERTY = 0x2D1400`,
 eject(id, opts):
   device = fresh_device(id)          // rewalidacja: świeże discover + dopasowanie po instance ID
   │
-  ├─ opts.power_off ─────────────────► CM_Set_DevNode_Status(devnode, CM_DISABLE)
+  ├─ opts.power_off ─────────────────► CM_Disable_DevNode(devnode, CM_DISABLE_ABSOLUTE)
   │                                      (odpowiednik „power off on stopping”; zwykle admin)
   ├─ czytnik kart (domyślnie) ───────► eject_media():
   │     FSCTL_LOCK_VOLUME → FSCTL_DISMOUNT_VOLUME → IOCTL_STORAGE_EJECT_MEDIA
@@ -162,7 +162,7 @@ Dlaczego `CM_Request_Device_EjectW`? To ta sama, „klasowa” ścieżka PnP, kt
 
 **Decyzja „usuń” vs „wyłącz” (planowana — faza 3, lekcja Zentimo/SATA):** część kontrolerów SATA
 hot-plug nie wspiera safe-removal i `CM_Request_Device_EjectW` jest odrzucane mimo braku blokad plików.
-Dla takich urządzeń jedyną drogą jest wyłączenie devnode (`CM_Set_DevNode_Status` + `CM_DISABLE`,
+Dla takich urządzeń jedyną drogą jest wyłączenie devnode (`CM_Disable_DevNode` + `CM_DISABLE_ABSOLUTE`,
 jak przy power-off) z automatycznym włączeniem przy następnym podłączeniu. Strategia ma być wykrywana
 per urządzenie i raportowana uczciwie (wyłączenie ≠ wysunięcie) — nigdy nie zgłaszamy sukcesu zwykłego
 ejecta, gdy zadziałał fallback.
@@ -195,7 +195,7 @@ CM_Locate_DevNodeW(instance_id, flags normalny→phantom)
 ```
 locks(id):
   ścieżki korzeni wolumenów (E:\, …)
-  → RmStartSession → RmRegisterResourcesW(ścieżki) → RmGetList (2 przebiegi: liczba, dane)
+  → RmStartSession → RmRegisterResources(ścieżki) → RmGetList (2 przebiegi: liczba, dane)
   → LockOwner[] (nazwa aplikacji, PID, czas startu procesu; BEZ ścieżki pliku — RM jej nie zwraca)
   → filtr: własny PID pomijany; typy aplikacji 1/2/4 (MainWindow/OtherWindow/Explorer) = can_close
 ```
