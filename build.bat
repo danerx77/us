@@ -1,16 +1,16 @@
 @echo off
-rem --- Wrapper: loguje caly przebieg do build.log i NIGDY nie zamyka okna po cichu.
-rem     Dzieki temu blad zawsze zostaje na ekranie i w pliku build.log.
+rem --- Wrapper: loguje caly przebieg do log.txt i NIGDY nie zamyka okna po cichu.
+rem     Dzieki temu blad zawsze zostaje na ekranie i w pliku log.txt.
 setlocal EnableExtensions EnableDelayedExpansion
 if not defined EJECTRA_BUILD_INNER (
     set "EJECTRA_BUILD_INNER=1"
-    set "BUILD_LOG=%~dp0build.log"
+    set "BUILD_LOG=%~dp0log.txt"
     echo === Ejectra build %DATE% %TIME% ===> "!BUILD_LOG!"
     echo [build.bat] Pelny zapis przebiegu trafia do: !BUILD_LOG!
-    call "%~f0" %* 2>&1 | powershell -NoProfile -ExecutionPolicy Bypass -Command "$input | Tee-Object -FilePath '%~dp0build.log' -Append"
+    call "%~f0" %* 2>&1 | powershell -NoProfile -ExecutionPolicy Bypass -Command "$input | Tee-Object -FilePath '%~dp0log.txt' -Append -Encoding utf8"
     echo.
-    echo [build.bat] Koniec przebiegu. Pelny zapis: build.log
-    echo [build.bat] Jesli cos sie wywalilo - wyslij zawartosc build.log albo ostatnie linie bledu powyzej.
+    echo [build.bat] Koniec przebiegu. Pelny zapis: log.txt
+    echo [build.bat] Jesli cos sie wywalilo - wyslij zawartosc log.txt albo ostatnie linie bledu powyzej.
     pause
     exit /b !ERRORLEVEL!
 )
@@ -230,8 +230,8 @@ goto :fail
 :fail
 echo.
 echo *** BUDOWANIE NIE POWIODLO SIE ***
-echo Pelny zapis przebiegu: build.log w folderze projektu.
+echo Pelny zapis przebiegu: log.txt w folderze projektu.
 echo Wskazowka: uruchom z terminala komendy:  build.bat test
-echo i wyslij ostatnie linijki bledu (albo plik build.log).
+echo i wyslij ostatnie linijki bledu (albo plik log.txt).
 if not defined EJECTRA_BUILD_INNER if "%~1"=="" pause
 exit /b 1

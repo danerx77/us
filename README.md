@@ -100,7 +100,7 @@ z menu, reguły `autorun` — pełny schemat z przykładem: [`struktura.md`](str
 
 ```bat
 build.bat                        # auto-instalacja brakow (1. raz) + build release -> dist\ + ZIP;
-                                 # przebieg zapisywany do build.log, okno nie zamyka sie po cichu
+                                 # przebieg zapisywany do log.txt, okno nie zamyka sie po cichu
 ```
 
 ```powershell
