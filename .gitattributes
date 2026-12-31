@@ -1,0 +1,13 @@
+# Koniec linii: pliki uruchamiane w cmd/PowerShell na Windows musza miec CRLF,
+# reszta repo konsekwentnie LF. Dzieki temu build.bat dziala niezaleznie od
+# ustawien core.autocrlf u osoby klonujacej/pobierajacej ZIP z GitHuba.
+build.bat       text eol=crlf
+scripts/*.ps1   text eol=crlf
+
+*.md            text eol=lf
+*.rs            text eol=lf
+*.toml          text eol=lf
+*.yml           text eol=lf
+*.py            text eol=lf
+
+*.ico           binary

@@ -99,7 +99,8 @@ z menu, reguły `autorun` — pełny schemat z przykładem: [`struktura.md`](str
 ## Build i wydanie
 
 ```bat
-build.bat                        # pierwszy raz: auto-instalacja Rust + VS Build Tools; potem build release -> dist\ + ZIP
+build.bat                        # auto-instalacja brakow (1. raz) + build release -> dist\ + ZIP;
+                                 # przebieg zapisywany do build.log, okno nie zamyka sie po cichu
 ```
 
 ```powershell

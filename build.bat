@@ -1,4 +1,19 @@
 @echo off
+rem --- Wrapper: loguje caly przebieg do build.log i NIGDY nie zamyka okna po cichu.
+rem     Dzieki temu blad zawsze zostaje na ekranie i w pliku build.log.
+setlocal EnableExtensions EnableDelayedExpansion
+if not defined EJECTRA_BUILD_INNER (
+    set "EJECTRA_BUILD_INNER=1"
+    set "BUILD_LOG=%~dp0build.log"
+    echo === Ejectra build %DATE% %TIME% ===> "!BUILD_LOG!"
+    echo [build.bat] Pelny zapis przebiegu trafia do: build.log
+    call "%~f0" %* 2>&1 | powershell -NoProfile -ExecutionPolicy Bypass -Command "$input | Tee-Object -FilePath '%~dp0build.log' -Append"
+    echo.
+    echo [build.bat] Koniec przebiegu. Pelny zapis: build.log
+    echo [build.bat] Jesli cos sie wywalilo - wyslij zawartosc build.log albo ostatnie linie bledu powyzej.
+    pause
+    exit /b !ERRORLEVEL!
+)
 rem =====================================================================
 rem  Ejectra - budowanie EXE jednym kliknieciem (Windows)
 rem
@@ -177,7 +192,7 @@ echo.
 echo UWAGA: build jest NIEPODPISANY (SmartScreen moze pokazac ostrzezenie).
 echo Podpisywanie: scripts\sign.ps1 - patrz docs\podpisywanie.md
 echo.
-if "%~1"=="" pause
+if not defined EJECTRA_BUILD_INNER if "%~1"=="" pause
 exit /b 0
 
 rem =====================================================================
@@ -213,5 +228,8 @@ goto :fail
 :fail
 echo.
 echo *** BUDOWANIE NIE POWIODLO SIE ***
-if "%~1"=="" pause
+echo Pelny zapis przebiegu: build.log w folderze projektu.
+echo Wskazowka: uruchom z terminala komendy:  build.bat test
+echo i wyslij ostatnie linijki bledu (albo plik build.log).
+if not defined EJECTRA_BUILD_INNER if "%~1"=="" pause
 exit /b 1
