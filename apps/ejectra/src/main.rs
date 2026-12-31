@@ -62,16 +62,56 @@ enum Message {
     Failed(String),
 }
 
-fn refresh(provider: &dyn DeviceProvider, config: &Config, tx: &Sender<Message>) {
+fn refresh(provider: &dyn DeviceProvider, config: &Config, tx: &Sender<Message>) -> Vec<(String, String)> {
     match provider.discover() {
         Ok(devices) => {
-            let _ = tx.send(Message::Snapshot(visible_devices(&devices, config)));
-            let _ = tx.send(Message::Stopped(provider.stopped_devices()));
+            let visible = visible_devices(&devices, config);
+            let label_of = |d: &Device| {
+                let letters = d.letters_label();
+                if letters.is_empty() {
+                    d.display_name.clone()
+                } else {
+                    format!("{} ({letters})", d.display_name)
+                }
+            };
+            let mut found: Vec<(String, String)> =
+                visible.iter().map(|d| (d.id.0.clone(), label_of(d))).collect();
+            let _ = tx.send(Message::Snapshot(visible));
+            let stopped = provider.stopped_devices();
+            found.extend(stopped.iter().map(|d| (d.id.0.clone(), label_of(d))));
+            let _ = tx.send(Message::Stopped(stopped));
+            found
         }
         Err(err) => {
             let _ = tx.send(Message::Failed(format!("Wykrywanie urządzeń: {err}")));
+            Vec::new()
         }
     }
+}
+
+/// Powiadamia o urządzeniach, które pojawiły się od poprzedniego przebiegu
+/// (pierwszy przebieg tylko "uczy" zestaw — bez powiadomień o już podłączonych).
+/// Komunikat trafia do statusu GUI oraz jako dymek/tooltip ikony zasobnika.
+fn notify_new_devices(
+    found: Vec<(String, String)>,
+    known: &mut HashSet<String>,
+    primed: &mut bool,
+    tx: &Sender<Message>,
+) {
+    if !*primed {
+        known.extend(found.into_iter().map(|(id, _)| id));
+        *primed = true;
+        return;
+    }
+    let current: HashSet<String> = found.iter().map(|(id, _)| id.clone()).collect();
+    for (id, label) in &found {
+        if !known.contains(id) {
+            let _ = tx.send(Message::Notice(format!(
+                "Wykryto urządzenie: {label} — bezpieczne odłączenie po kliknięciu ikony Ejectry w zasobniku."
+            )));
+        }
+    }
+    *known = current;
 }
 
 fn send_locks(provider: &dyn DeviceProvider, id: &DeviceId, tx: &Sender<Message>) {
@@ -96,11 +136,14 @@ fn worker_loop(
     tx: Sender<Message>,
 ) {
     use std::sync::mpsc::RecvTimeoutError;
+    let mut known_device_ids: HashSet<String> = HashSet::new();
+    let mut primed = false;
     loop {
         let command = match rx.recv_timeout(Duration::from_secs(3)) {
             Ok(cmd) => cmd,
             Err(RecvTimeoutError::Timeout) => {
-                refresh(&*provider, &config, &tx);
+                let found = refresh(&*provider, &config, &tx);
+                notify_new_devices(found, &mut known_device_ids, &mut primed, &tx);
                 continue;
             }
             Err(RecvTimeoutError::Disconnected) => break,
@@ -108,27 +151,34 @@ fn worker_loop(
         match command {
             Command::SetShowAll(show_all) => {
                 provider.set_show_all_storage_devices(show_all);
-                refresh(&*provider, &config, &tx);
+                let found = refresh(&*provider, &config, &tx);
+                notify_new_devices(found, &mut known_device_ids, &mut primed, &tx);
             }
-            Command::Refresh => refresh(&*provider, &config, &tx),
+            Command::Refresh => {
+                let found = refresh(&*provider, &config, &tx);
+                notify_new_devices(found, &mut known_device_ids, &mut primed, &tx);
+            }
             Command::Eject { id, opts } => match provider.eject(&id, &opts) {
                 Ok(_) => {
                     let _ = tx.send(Message::Notice(
                         "Urządzenie bezpiecznie odłączone. Możesz je wyjąć.".into(),
                     ));
-                    refresh(&*provider, &config, &tx);
+                    let found = refresh(&*provider, &config, &tx);
+                    notify_new_devices(found, &mut known_device_ids, &mut primed, &tx);
                 }
                 Err(err) => {
                     let _ = tx.send(Message::Failed(format!("{err}")));
                     // Weto to normalny przepływ: od razu pokaż, kto blokuje urządzenie.
                     send_locks(&*provider, &id, &tx);
-                    refresh(&*provider, &config, &tx);
+                    let found = refresh(&*provider, &config, &tx);
+                    notify_new_devices(found, &mut known_device_ids, &mut primed, &tx);
                 }
             },
             Command::Return(id) => match provider.return_device(&id) {
                 Ok(()) => {
                     let _ = tx.send(Message::Notice("Urządzenie przywrócone do systemu.".into()));
-                    refresh(&*provider, &config, &tx);
+                    let found = refresh(&*provider, &config, &tx);
+                    notify_new_devices(found, &mut known_device_ids, &mut primed, &tx);
                 }
                 Err(err) => {
                     let _ = tx.send(Message::Failed(format!("Przywracanie urządzenia: {err}")));
@@ -168,7 +218,8 @@ fn worker_loop(
                     }
                 }
                 send_locks(&*provider, &device_id, &tx);
-                refresh(&*provider, &config, &tx);
+                let found = refresh(&*provider, &config, &tx);
+                notify_new_devices(found, &mut known_device_ids, &mut primed, &tx);
             }
         }
     }
@@ -271,43 +322,20 @@ impl EjectraApp {
 impl eframe::App for EjectraApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // --- Zdarzenia spoza egui: zasobnik i gorący klawisz ---
-        let tray_action = self._tray.as_mut().and_then(|tray| tray.poll_action());
-        match tray_action {
-            Some(tray::TrayAction::TogglePanel(click_pos)) => {
-                self.window_visible = !self.window_visible;
-                if self.window_visible {
-                    // Małe okno przy ikonie zasobnika (jak menu Safely Remove),
-                    // zamiast dużego okna w starym miejscu.
-                    if let Some((x, y)) = click_pos {
-                        let ppp = ctx.pixels_per_point();
-                        let size = egui::vec2(400.0, 480.0);
-                        let mut origin =
-                            egui::pos2(x as f32 / ppp - size.x, y as f32 / ppp - size.y - 44.0);
-                        origin.x = origin.x.max(0.0);
-                        origin.y = origin.y.max(0.0);
-                        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
-                        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(origin));
-                    }
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-                } else {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
-                }
-            }
-            Some(tray::TrayAction::Refresh) => {
-                self.window_visible = true;
-                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-                self.send(Command::Refresh);
-            }
-            Some(tray::TrayAction::Quit) => {
-                self.force_quit = true;
-                self.window_visible = true;
-                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            }
-            None => {}
+        // Akcje zasobnika wykonują handlery w tray.rs bezpośrednio na kontekście egui;
+        // tutaj tylko odbieramy flagi: odświeżenie z menu i wymuszone wyjście.
+        if tray::force_quit_requested() {
+            self.force_quit = true;
+        }
+        if tray::take_refresh_requested() {
+            self.window_visible = true;
+            tray::set_window_visible(true);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+            self.send(Command::Refresh);
         }
         if hotkey::poll_pressed() {
             self.window_visible = true;
+            tray::set_window_visible(true);
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
             self.send(Command::Refresh);
         }
@@ -320,8 +348,10 @@ impl eframe::App for EjectraApp {
             && self.config.minimize_to_tray
             && self._tray.is_some()
             && !self.force_quit
+            && !tray::force_quit_requested()
         {
             self.window_visible = false;
+            tray::set_window_visible(false);
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         }
@@ -347,8 +377,12 @@ impl eframe::App for EjectraApp {
                     self.busy = false;
                 }
                 Message::Notice(text) => {
-                    self.status = text;
+                    self.status = text.clone();
                     self.busy = false;
+                    // Dymek przy ikonie zasobnika (m.in. powiadomienie o nowym urządzeniu USB).
+                    if let Some(tray) = &self._tray {
+                        tray.set_tooltip(&text);
+                    }
                 }
                 Message::Failed(text) => {
                     self.status = text;
@@ -408,6 +442,7 @@ impl eframe::App for EjectraApp {
                         if ui.button("Zakończ").clicked() {
                             self.force_quit = true;
                             self.window_visible = true;
+                            tray::set_window_visible(true);
                             ui.ctx()
                                 .send_viewport_cmd(egui::ViewportCommand::Visible(true));
                             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);

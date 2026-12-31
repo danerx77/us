@@ -6,86 +6,110 @@
 //! prawy klik rozwija menu: pokaż/ukryj panel, odśwież urządzenia, zakończ aplikację.
 //!
 //! UWAGA (Win32/tray-icon): ikonę trzeba utworzyć na wątku i w momencie, gdy pętla zdarzeń
-//! już działa — dlatego `install()` wywołujemy dopiero w closure `eframe` (CreationContext),
-//! a nie przed `run_native`. Dodatkowo rejestrujemy handlery zdarzeń, które budzą pętlę
-//! egui (`request_repaint`) — bez tego klik w ikonę przy ukrytym oknie nie wywoływał
-//! kolejnej klatki i panel się nie pokazywał.
+//! już działa — dlatego `install()` wywołujemy dopiero w closure `eframe` (CreationContext).
+//! Dodatkowo akcje wykonują handlery `set_event_handler` BEZPOŚREDNIO przez kontekst egui:
+//! poleganie wyłącznie na pollingu w `update()` nie działało przy ukrytym oknie (brak klatek),
+//! więc klik w ikonę „nic nie robił”. Handlery ustawiają współdzielone flagi atomowe,
+//! które `main.rs` odczytuje przy zamykaniu (FORCE_QUIT) i odświeżaniu (REFRESH_REQUESTED).
 
-use std::collections::VecDeque;
-use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Akcja z zasobnika wyciągnięta w bieżącej klatce.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum TrayAction {
-    /// Lewy klik ikony albo pozycja menu „Pokaż / ukryj panel”.
-    /// `Some((x, y))` = współrzędne fizyczne kliknięcia (do popupu przy zasobniku).
-    TogglePanel(Option<(f64, f64)>),
-    /// Pozycja menu „Odśwież listę urządzeń”.
-    Refresh,
-    /// Pozycja menu „Zakończ Ejectrę” — prawdziwe wyjście, nie schowanie do zasobnika.
-    Quit,
+/// Czy główne okno jest obecnie pokazane (lustro stanu po stronie egui; synchronizowane
+/// z `main.rs` przy X/hotkeyu/przycisku Zakończ, przełączane przez kliknięcia w ikonę).
+static WINDOW_VISIBLE: AtomicBool = AtomicBool::new(true);
+/// Wymuszone wyjście z aplikacji (menu zasobnika „Zakończ Ejectrę”): blok X w `main.rs`
+/// nie może wtedy anulować zamknięcia i chować okna do zasobnika.
+static FORCE_QUIT: AtomicBool = AtomicBool::new(false);
+/// Żądanie odświeżenia listy z menu zasobnika (obsługiwane w `update`).
+static REFRESH_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+/// Czy zażądano wymuszonego wyjścia z menu zasobnika.
+pub fn force_quit_requested() -> bool {
+    FORCE_QUIT.load(Ordering::SeqCst)
 }
 
-/// Kolejki zdarzeń wypełniane przez handlery `set_event_handler` (kanał `receiver()`
-/// nie działa, gdy handler jest ustawiony — udokumentowane w tray-icon).
-fn tray_queue() -> &'static Mutex<VecDeque<tray_icon::TrayIconEvent>> {
-    static QUEUE: OnceLock<Mutex<VecDeque<tray_icon::TrayIconEvent>>> = OnceLock::new();
-    QUEUE.get_or_init(|| Mutex::new(VecDeque::new()))
+/// Synchronizuje lustro widoczności okna (wywoływane z `main.rs` przy X, hotkeyu itd.).
+pub fn set_window_visible(visible: bool) {
+    WINDOW_VISIBLE.store(visible, Ordering::SeqCst);
 }
 
-fn menu_queue() -> &'static Mutex<VecDeque<tray_icon::menu::MenuEvent>> {
-    static QUEUE: OnceLock<Mutex<VecDeque<tray_icon::menu::MenuEvent>>> = OnceLock::new();
-    QUEUE.get_or_init(|| Mutex::new(VecDeque::new()))
+/// Pobiera (i zeruje) żądanie odświeżenia z menu zasobnika.
+pub fn take_refresh_requested() -> bool {
+    REFRESH_REQUESTED.swap(false, Ordering::SeqCst)
 }
 
-fn drain_tray_events() -> Vec<tray_icon::TrayIconEvent> {
-    match tray_queue().lock() {
-        Ok(mut queue) => queue.drain(..).collect(),
-        Err(poisoned) => poisoned.into_inner().drain(..).collect(),
+/// Małe okno przy ikonie zasobnika: rozmiar panelu + pozycja nad punktem kliknięcia
+/// (współrzędne fizyczne z wydarzenia Win32 przeliczamy na punkty egui przez DPI).
+fn show_popup(ctx: &egui::Context, click_pos: Option<(f64, f64)>) {
+    WINDOW_VISIBLE.store(true, Ordering::SeqCst);
+    if let Some((x, y)) = click_pos {
+        let ppp = ctx.pixels_per_point();
+        let size = egui::vec2(400.0, 480.0);
+        let mut origin = egui::pos2(x as f32 / ppp - size.x, y as f32 / ppp - size.y - 44.0);
+        origin.x = origin.x.max(0.0);
+        origin.y = origin.y.max(0.0);
+        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(origin));
+    }
+    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+    ctx.request_repaint();
+}
+
+/// Przełącza widoczność okna (klik w ikonę / pozycja menu „Pokaż / ukryj panel”).
+fn toggle_window(ctx: &egui::Context, click_pos: Option<(f64, f64)>) {
+    let was_visible = WINDOW_VISIBLE.fetch_xor(true, Ordering::SeqCst);
+    if was_visible {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        ctx.request_repaint();
+    } else {
+        show_popup(ctx, click_pos);
     }
 }
 
-fn drain_menu_events() -> Vec<tray_icon::menu::MenuEvent> {
-    match menu_queue().lock() {
-        Ok(mut queue) => queue.drain(..).collect(),
-        Err(poisoned) => poisoned.into_inner().drain(..).collect(),
-    }
-}
-
-/// Handlerzy przekierowują zdarzenia do kolejek i budzą pętlę egui — kluczowe przy ukrytym
-/// oknie: bez budzenia egui nie rysowałby kolejnej klatki i `poll_action` by nie ruszył.
-fn register_handlers(ctx: &egui::Context) {
+/// Handlerzy wykonują akcje od razu na kontekście egui — nie polegamy na tym,
+/// że ukryty viewport wygeneruje kolejną klatkę z pollingiem.
+fn register_handlers(
+    ctx: &egui::Context,
+    show_id: Option<tray_icon::menu::MenuId>,
+    refresh_id: Option<tray_icon::menu::MenuId>,
+    quit_id: Option<tray_icon::menu::MenuId>,
+) {
     use tray_icon::menu::MenuEvent;
-    use tray_icon::TrayIconEvent;
+    use tray_icon::{MouseButton, MouseButtonState, TrayIconEvent};
 
-    let ctx_tray = ctx.clone();
-    TrayIconEvent::set_event_handler(Some(move |event| {
-        if matches!(
-            event,
-            TrayIconEvent::Click { .. } | TrayIconEvent::DoubleClick { .. }
-        ) {
-            if let Ok(mut queue) = tray_queue().lock() {
-                queue.push_back(event);
-            }
-            ctx_tray.request_repaint();
-        }
+    let ctx_click = ctx.clone();
+    TrayIconEvent::set_event_handler(Some(move |event| match event {
+        TrayIconEvent::Click {
+            button: MouseButton::Left,
+            button_state: MouseButtonState::Up,
+            position,
+            ..
+        } => toggle_window(&ctx_click, Some((position.x, position.y))),
+        // DoubleClick pomijamy świadomie: pojedynczy Click już przełączył okno.
+        _ => {}
     }));
 
     let ctx_menu = ctx.clone();
     MenuEvent::set_event_handler(Some(move |event| {
-        if let Ok(mut queue) = menu_queue().lock() {
-            queue.push_back(event);
+        let id = event.id();
+        if quit_id.as_ref() == Some(id) {
+            FORCE_QUIT.store(true, Ordering::SeqCst);
+            WINDOW_VISIBLE.store(true, Ordering::SeqCst);
+            ctx_menu.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+            ctx_menu.send_viewport_cmd(egui::ViewportCommand::Close);
+            ctx_menu.request_repaint();
+        } else if refresh_id.as_ref() == Some(id) {
+            REFRESH_REQUESTED.store(true, Ordering::SeqCst);
+            show_popup(&ctx_menu, None);
+        } else if show_id.as_ref() == Some(id) {
+            toggle_window(&ctx_menu, None);
         }
-        ctx_menu.request_repaint();
     }));
 }
 
 /// Uchwyt ikony zasobnika — musi żyć tak długo, jak aplikacja (inaczej ikona znika).
 pub struct Tray {
     _inner: tray_icon::TrayIcon,
-    show_id: Option<tray_icon::menu::MenuId>,
-    refresh_id: Option<tray_icon::menu::MenuId>,
-    quit_id: Option<tray_icon::menu::MenuId>,
 }
 
 impl Tray {
@@ -98,46 +122,15 @@ impl Tray {
         ),
         ctx: &egui::Context,
     ) -> Self {
-        register_handlers(ctx);
-        Tray {
-            _inner: inner,
-            show_id: ids.0,
-            refresh_id: ids.1,
-            quit_id: ids.2,
-        }
+        register_handlers(ctx, ids.0, ids.1, ids.2);
+        Tray { _inner: inner }
     }
 
-    /// Opróżnia kolejki zdarzeń zasobnika i menu; zwraca najważniejszą akcję.
-    pub fn poll_action(&mut self) -> Option<TrayAction> {
-        use tray_icon::{MouseButton, MouseButtonState, TrayIconEvent};
-
-        let mut action: Option<TrayAction> = None;
-        for event in drain_tray_events() {
-            match event {
-                TrayIconEvent::Click {
-                    button: MouseButton::Left,
-                    button_state: MouseButtonState::Up,
-                    position,
-                    ..
-                }
-                | TrayIconEvent::DoubleClick { position, .. } => {
-                    action = Some(TrayAction::TogglePanel(Some((position.x, position.y))));
-                }
-                _ => {}
-            }
-        }
-        for event in drain_menu_events() {
-            let id = event.id();
-            if self.quit_id.as_ref() == Some(id) {
-                return Some(TrayAction::Quit);
-            }
-            if self.refresh_id.as_ref() == Some(id) {
-                action = Some(TrayAction::Refresh);
-            } else if self.show_id.as_ref() == Some(id) && action.is_none() {
-                action = Some(TrayAction::TogglePanel(None));
-            }
-        }
-        action
+    /// Ustawia dymek (tooltip) ikony — używany m.in. do powiadomienia o nowym urządzeniu USB.
+    /// Windows przycina tooltip do ~127 znaków, więc skracamy sami (po znakach, nie bajtach).
+    pub fn set_tooltip(&self, text: &str) {
+        let truncated: String = text.chars().take(120).collect();
+        let _ = self._inner.set_tooltip(truncated);
     }
 }
 

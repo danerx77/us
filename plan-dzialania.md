@@ -154,7 +154,8 @@ force-kill niemożliwy bez zaznaczenia ryzyka; każde okno da się zamknąć do 
 - [x] Opcja „Wszystkie dyski” w GUI (checkbox w nagłówku, odpowiednik „Display all storage
   devices” z Safely Remove): przełącza provider w locie (Command::SetShowAll), zapisuje do configu
   i pokazuje też dyski stacjonarne SATA/NVMe; dodatkowo enumeracja dokłada dyski fizyczne bez
-  wolumenu z literą (nieformatowane USB, puste czytniki) z interfejsów GUID_DEVINTERFACE_DISK.
+  wolumenu z literą (nieformatowane USB, puste czytniki) z interfejsów GUID_DEVINTERFACE_DISK;
+  dysk systemowy (katalog Windows) jest zawsze wykluczony z listy odłączania.
 
 **Kryterium wyjścia:** reguła „backup przed odłączeniem dysku Backup” działa w GUI i CLI;
 nieudany backup blokuje wysunięcie z wyjaśnieniem; return z CLI odtwarza scenariusz z `usr.exe`.

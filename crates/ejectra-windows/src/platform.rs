@@ -162,6 +162,7 @@ extern "system" {
         overlapped: *mut c_void,
     ) -> i32;
     fn GetDriveTypeW(root_path_name: *const u16) -> u32;
+    fn GetWindowsDirectoryW(buffer: *mut u16, size: u32) -> u32;
     fn GetVolumeInformationW(
         root_path_name: *const u16,
         volume_name_buffer: *mut u16,
@@ -1113,12 +1114,24 @@ impl DeviceProvider for WindowsProvider {
             });
         }
 
+        // Dysk systemowy (z katalogiem Windows) nigdy nie trafia na listę odłączania —
+        // nawet z włączoną opcją "Wszystkie dyski" (nie da się bezpiecznie odłączyć
+        // dysku, na którym działa system).
+        let system_disk = system_drive_letter().and_then(|sys_letter| {
+            raw.iter()
+                .find(|r| r.volume.letter.map(|c| c.to_ascii_uppercase()) == Some(sys_letter))
+                .and_then(|r| r.disk_number)
+        });
+
         // Grupowanie partycji jednego dysku fizycznego w jedną pozycję menu.
         let mut devices: Vec<Device> = Vec::new();
         // Klucz grupowania: numer dysku fizycznego; bez numeru — osobna grupa per litera.
         let mut index_by_key: HashMap<String, usize> = HashMap::new();
 
         for rec in raw {
+            if system_disk.is_some() && rec.disk_number == system_disk {
+                continue;
+            }
             let key = match rec.disk_number {
                 Some(n) => format!("disk{n}"),
                 None => format!("letter{:?}", rec.volume.letter),
@@ -1174,7 +1187,7 @@ impl DeviceProvider for WindowsProvider {
         // interfejsów dysku — inaczej byłyby niewidoczne mimo podłączenia.
         let covered: Vec<u32> = devices.iter().filter_map(|d| d.disk_number).collect();
         for (num, (inst, path)) in &instance_by_disk {
-            if covered.contains(num) {
+            if covered.contains(num) || Some(*num) == system_disk {
                 continue;
             }
             if devices
@@ -1499,6 +1512,20 @@ impl DeviceProvider for WindowsProvider {
     fn stopped_devices(&self) -> Vec<Device> {
         self.stopped.lock().unwrap().clone()
     }
+}
+
+/// Litera dysku z katalogiem Windows (zwykle C:) — do wykluczenia dysku systemowego z listy.
+fn system_drive_letter() -> Option<char> {
+    let mut buf = [0u16; 260];
+    let len = unsafe { GetWindowsDirectoryW(buf.as_mut_ptr(), buf.len() as u32) };
+    if len == 0 {
+        return None;
+    }
+    let path = wide_slice_to_string(&buf[..(len as usize).min(buf.len())]);
+    path.chars()
+        .next()
+        .filter(|c| c.is_ascii_alphabetic())
+        .map(|c| c.to_ascii_uppercase())
 }
 
 /// Nazwa początkowa urządzenia: model producenta z literą dysku, np. „SanDisk Ultra (E:)”.
