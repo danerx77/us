@@ -16,7 +16,8 @@ przy dostępnym sprzęcie testowym (pendrive + czytnik kart + dysk USB).
 **Cel:** repo, architektura, zasady bezpieczeństwa i plan — tak, by dało się bezpiecznie pracować dalej.
 
 - [x] Workspace Cargo: `ejectra-core`, `ejectra-windows`, `ejectra-cli`, `apps/ejectra`
-- [x] `AGENTS.md` (+`agents.md`), `struktura.md`, `porownania.md` (+`porównania.md`), ten plan, `docs/podpisywanie.md`
+- [x] `AGENTS.md`, `struktura.md`, `porownania.md`, ten plan, `docs/podpisywanie.md`
+      (duplikaty nazw różniących się wielkością/spacją diakrytyczną usunięte — kolizja na Windows)
 - [x] Kontrakt `DeviceProvider`, model danych, mock z demonstracyjnymi urządzeniami i blokadą
 - [x] Skrypty `build-release.ps1` / `sign.ps1`, workflow CI (Windows build/test + Linux mock testy)
 - [x] Statyczna weryfikacja kodu w sandboxie: bilans nawiasów/lexer OK, wartości stałych IOCTL/FILETIME

@@ -15,9 +15,9 @@ us/
 ├─ Cargo.toml                    # workspace + profile release + wersje zależności
 ├─ build.bat                     # Windows: instaluje brakujący Rust/VS Build Tools, buduje release EXE (z ikoną) do dist\ + ZIP
 ├─ README.md                     # start, funkcje, CLI, build
-├─ AGENTS.md / agents.md         # instrukcje dla agentów/deweloperów (kopie lustrzane)
+├─ AGENTS.md                     # instrukcje dla agentów/deweloperów
 ├─ struktura.md                  # TEN dokument
-├─ porownania.md / porównania.md # analiza konkurencji (kopie lustrzane)
+├─ porownania.md                 # analiza konkurencji (nazwa ASCII — bezpieczna na Windows)
 ├─ plan-dzialania.md             # fazy projektu z kryteriami wyjścia
 ├─ docs/
 │  └─ podpisywanie.md            # Authenticode, Trusted Signing, sterowniki/WHQL

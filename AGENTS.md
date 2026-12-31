@@ -1,7 +1,8 @@
 # AGENTS.md — instrukcje dla agentów AI i deweloperów pracujących nad Ejectrą
 
-> Ten plik istnieje też jako `agents.md` (identyczna kopia lustrzana dla narzędzi szukających małych liter).
-> **Po każdej zmianie treści zaktualizuj OBA pliki** (np. `cp AGENTS.md agents.md`) — nigdy nie edytuj tylko jednego.
+> Plik nazywa się wyłącznie `AGENTS.md` (kanoniczna nazwa konwencji agentów).
+> Kopia różniąca się tylko wielkością liter została celowo usunięta —
+> na Windows takie nazwy kolidują w systemie plików i potrafią zepsuć klona `git`.
 
 ## Misja
 
