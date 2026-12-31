@@ -885,8 +885,8 @@ impl eframe::App for EjectraApp {
             ctx.show_viewport_immediate(
                 egui::ViewportId::from_hash_of("ejectra-toast"),
                 builder,
-                |ui, _class| {
-                    egui::CentralPanel::default().show_inside(ui, |ui| {
+                |ctx, _class| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
                         ui.add_space(4.0);
                         ui.label(egui::RichText::new(toast_text).strong());
                         ui.add_space(6.0);
