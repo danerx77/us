@@ -1,0 +1,22 @@
+[package]
+name = "ejectra"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Graficzny odpowiednik USB Safely Remove: ikona w zasobniku, panel urządzeń przy zasobniku, gorący klawisz, okno blokad (unlocker), motyw podążający za Windows. GUI egui/eframe + worker w osobnym wątku."
+
+[[bin]]
+name = "ejectra"
+path = "src/main.rs"
+
+[dependencies]
+ejectra-core.workspace = true
+ejectra-windows.workspace = true
+eframe.workspace = true
+tray-icon.workspace = true
+global-hotkey.workspace = true
+
+# Ikona .ico + wersja osadzane w exe przez build.rs (tylko Windows; poza nią no-op).
+[target.'cfg(windows)'.build-dependencies]
+winres = "0.1"

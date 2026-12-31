@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "arena/**"]
+  pull_request:
+
+jobs:
+  test-windows:
+    name: Test + build (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      # UWAGA: po pierwszym lokalnym `cargo fmt --all` dopisz krok
+      # `cargo fmt --all -- --check` (szkielet pisany bez toolchaina w sandboxie Linux).
+      - name: Clippy (core + windows + cli; GUI bez -D warnings na razie)
+        run: cargo clippy -p ejectra-core -p ejectra-windows -p ejectra-cli --all-targets
+      - name: Testy jednostkowe (wszystkie crate'y)
+        run: cargo test --workspace
+      - name: Build release (GUI + CLI)
+        run: cargo build --release -p ejectra -p ejectra-cli
+      - name: Pakiet przenośny (NIEPODPISANY — patrz docs: podpisywanie w fazie 7 planu)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/release/ejectra.exe dist/
+          Copy-Item target/release/ejectra-cli.exe dist/
+          Copy-Item README.md dist/
+          Compress-Archive -Path dist/* -DestinationPath ejectra-portable-unsigned.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ejectra-portable-unsigned
+          path: ejectra-portable-unsigned.zip
+
+  test-core-linux:
+    name: Test core+cli (Linux, provider mock)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+      - name: Testy rdzenia i CLI (ścieżka mock — bez zależności graficznych)
+        run: cargo test -p ejectra-core -p ejectra-windows -p ejectra-cli
+      - name: CLI demo (lista mock urządzeń)
+        run: cargo run -q -p ejectra-cli -- list

@@ -1,0 +1,10 @@
+[package]
+name = "ejectra-windows"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Implementacja Win32 dla Ejectry: enumeracja urządzeń (SetupAPI + IOCTL_STORAGE_*), bezpieczne odłączanie (CM_Request_Device_EjectW), blokady (Restart Manager), powrót urządzenia. Poza Windows zwraca MockProvider."
+
+[dependencies]
+ejectra-core.workspace = true

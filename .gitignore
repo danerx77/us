@@ -1,0 +1,20 @@
+# Rust
+/target
+**/*.rs.bk
+# Cargo.lock celowo NIE jest ignorowany: to aplikacja (binaria), lock zapewnia powtarzalne buildy.
+
+# Artefakty wydań / instalatora
+/dist/
+*.zip
+*.msi
+*.pdb
+
+# Lokalna konfiguracja (tryb przenośny nie trafia do repo)
+config.toml
+*.local.toml
+
+# System / edytory
+.DS_Store
+.idea/
+.vscode/
+*.swp
