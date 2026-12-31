@@ -12,7 +12,7 @@
 //! Poza Windows (`#[cfg(not(windows))]`) crate zwraca `MockProvider`, dzięki czemu CLI i GUI
 //! kompilują się i działają jako bezpieczne demo na Linuksie/macOS.
 
-use ejectra_core::{Config, DeviceProvider, MockProvider};
+use ejectra_core::{Config, DeviceProvider};
 
 #[cfg(windows)]
 mod platform;
@@ -40,7 +40,7 @@ pub fn create_provider(config: &Config) -> Box<dyn DeviceProvider> {
     #[cfg(not(windows))]
     {
         let _ = config;
-        Box::new(MockProvider::new())
+        Box::new(ejectra_core::MockProvider::new())
     }
 }
 

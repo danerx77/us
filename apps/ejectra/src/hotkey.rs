@@ -43,21 +43,22 @@ fn parse_spec(spec: &str) -> Option<(Modifiers, Code)> {
         return None;
     }
     let mut modifiers = Modifiers::empty();
-    let mut key_token: Option<&str> = None;
+    let mut key_token: Option<String> = None;
     for token in spec.split('+') {
         let token = token.trim();
         if token.is_empty() {
             continue;
         }
-        match token.to_ascii_lowercase().as_str() {
+        let lower = token.to_ascii_lowercase();
+        match lower.as_str() {
             "ctrl" | "control" => modifiers |= Modifiers::CONTROL,
             "alt" => modifiers |= Modifiers::ALT,
             "shift" => modifiers |= Modifiers::SHIFT,
             "win" | "meta" | "super" | "cmd" | "command" => modifiers |= Modifiers::META,
-            other => key_token = Some(other),
+            other => key_token = Some(other.to_owned()),
         }
     }
-    let code = parse_key(key_token?)?;
+    let code = parse_key(key_token.as_deref()?)?;
     Some((modifiers, code))
 }
 
