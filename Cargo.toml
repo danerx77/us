@@ -14,10 +14,6 @@ members = [
 edition = "2021"
 rust-version = "1.88"
 license = "MIT OR Apache-2.0"
-authors = ["Ejectra contributors"]
-description = "Szybkie i bezpieczne odłączanie urządzeń przenośnych (USB/SATA/FireWire) w Windows — następca wzorca USB Safely Remove, w Rust."
-homepage = "https://github.com/danerx77/us"
-repository = "https://github.com/danerx77/us"
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
