@@ -52,17 +52,38 @@ bo zmiana litery systemowej dotyka innych programów.
 
 **Jak działa:** ten sam rdzeń bezpiecznego odłączania co Safely Remove, plus nakładki:
 
-* **Portable App Quick Launcher** — uruchamianie programów z dysku przenośnego jednym kliknięciem z menu;
-* **Powerful Autorun** — automatyczne montowanie/odmontowywanie zaszyfrowanych kontenerów,
-  menedżer plików, skan antywirusowy przy podłączeniu/odłączeniu;
-* **Drive Letter Management** (jak wyżej);
-* **Speed Test** dysku (sekwencyjny zapis/odczyt) pokazywany „uczciwie”;
-* **Encrypted Volumes** — zaszyfrowane wolumeny TrueCrypt/CipherShed/VeraCrypt traktowane jak dyski.
+* menu pokazuje **rozmiary dysków i wolne miejsce** (nie tylko nazwę) — bierzemy to od razu;
+* **stopping via disabling dla dysków SATA** — część kontrolerów hot-plug (np. Silicon Image)
+  nie wspiera funkcji „safe removal”, więc takiego urządzenia nie da się wysunąć jak USB —
+  Zentimo **automatycznie wykrywa**, które urządzenia trzeba „safe-remove”, a które „disable”,
+  i po zatrzymaniu włącza wyłączone urządzenie automatycznie przy następnym podłączeniu;
+* **dedykowany hotkey** także do zatrzymania **wszystkich urządzeń naraz** (obok Win+S i klawisza per urządzenie);
+* **forced stopping** — przy otwartych programach Zentimo deklaruje „mądre odblokowywanie” procesów
+  i wyładowywanie programów uruchomionych z dysku (my robimy to wyłącznie delikatnie/za zgodą — patrz wnioski);
+* **wysuwanie kart pamięci pojedynczo** w czytnikach wieloslotowych (każda karta z osobna,
+  z własną inspekcją blokad) zamiast zatrzymywania całego czytnika;
+* **Drive Letter Management** w pełnym zakresie: ukrywanie **systemowe** pustych slotów czytników,
+  przypinanie litery do konkretnego urządzenia, zakazywanie liter oraz **montowanie urządzeń
+  jako folderu NTFS**;
+* **Portable device settings** — nazwa, obrazek i lista szybkiego uruchamiania zapisane raz
+  „wyjeżdżają” z urządzeniem na inne komputery z Zentimo (ustawienia trzymane przy nośniku);
+* **Powerful Autorun** — jak wyżej (też przed odłączeniem: backup, odmontowanie TrueCrypta);
+* **Speed Test „uczciwy”** — Zentimo mierzy zapis/odczyt dla plików **32 KB, 3 MB i 100 MB**,
+  bo duże pliki tylko pokazują teoretyczny sufit, a realna wydajność pendrive’ów pada na małych plikach;
+  średnia z trzech pomiarów ma odzwierciedlać praktyczną prędkość;
+* **Encrypted Volumes** — kontenery TrueCrypt/VeraCrypt/CipherShed na dyskach zewnętrznych widoczne
+  w menu urządzenia, automatyczne montowanie/odmontowywanie przy podłączeniu/odłączeniu
+  (też z pokazaniem procesów blokujących zaszyfrowany wolumen).
 
-**Co bierzemy:** autorun z parametrami per urządzenie oraz CLI (faza 6). Launcher aplikacji portable
-i test prędkości to naturalne dodatki GUI po stabilnym rdzeniu (faza 8 / v2) — nie blokują
-pierwszego wydania. Obsługę zaszyfrowanych kontenerów odkładamy do v2: wymaga integracji
-z VeraCrypt i ostrożnego zarządzania hasłami (poza zakresem „bezpieczne odłączanie”).
+**Co bierzemy:** autorun z parametrami per urządzenie oraz CLI (faza 6); wykrywanie strategii
+„usuń vs wyłącz” dla SATA bez wsparcia eject wraz z fallbackiem-disable i auto-enable przy replug
+(faza 3); rozmiary/wolne miejsce w menu (od razu); hotkey „wszystkie naraz” (faza 5).
+Launcher aplikacji portable, ustawienia przenośne przy nośniku i test prędkości (32 KB/3 MB/100 MB)
+to naturalne dodatki GUI po stabilnym rdzeniu (faza 8 / v2) — nie blokują pierwszego wydania.
+DLM bierzemy etapami: najpierw ukrywanie pustych slotów z menu, systemowe przypinanie/zakazy liter
+i montowanie jako folder NTFS dopiero w fazie 6 z backupem. Obsługę zaszyfrowanych kontenerów
+odkładamy do v2: wymaga integracji z VeraCrypt i ostrożnego zarządzania hasłami
+(poza zakresem „bezpieczne odłączanie”).
 
 ## 3. USB Disk Ejector (Quick and Easy Software / bgbennyboy)
 
@@ -139,6 +160,7 @@ i automatyki wokół tego samego wywołania systemowego — plus obsługa kart (
 | Grupowanie partycji dysku w 1 pozycję | ❌ | ✅ | ✅ | ✅ (tooltip) | 🟡 | ✅ | ✅ core |
 | Jeden globalny hotkey otwierający menu | ❌ | ✅ (Win+S) | ✅ | 🟡 (skróty własne) | ✅ (Ctrl+Alt+Z) | ❌ | ✅ (faza 5) |
 | Hotkey per urządzenie | ❌ | ✅ | ✅ | ✅ (skróty .exe) | 🟡 (1 dysk) | ❌ | 🟡 (faza 5) |
+| Strategia „usuń” vs „wyłącz” (SATA bez wsparcia eject + auto-enable przy replug) | ❌ | 🟡 (disable ręczne) | ✅ auto-wykrywanie | ❌ | ❌ | ❌ | 🟡 faza 3 (fallback disable) |
 | Pokazanie procesów blokujących (z PID/nazwą) | ❌ | ✅ unlocker | ✅ | 🟡 aplikacje z dysku | ❌ (TODO autora) | ✅ Reveal | ✅ Restart Manager (faza 4), ścieżki plików 🟡 |
 | Delikatne zamknięcie blokującej aplikacji (`WM_CLOSE`) | ❌ | ✅ | ✅ | 🟡 zamykanie aplikacji z dysku | ❌ | ✅ Soft unlink | ✅ (faza 4) |
 | Zakończenie procesu po potwierdzeniu (+anti-reuse-PID) | ❌ | ✅ (w unlockerze) | ✅ | ❌ | ❌ | ✅ Hard unlink | ✅ (faza 4/5) |
@@ -150,7 +172,7 @@ i automatyki wokół tego samego wywołania systemowego — plus obsługa kart (
 | CLI do skryptów (litera/nazwa/etykieta/mountpoint) | ❌ | ✅ `usr.exe` | ✅ | ✅ | ❌ (TODO) | ❌ | ✅ (szkielet, faza 1) |
 | Kody wyjścia dla skryptów (0/2/3/4) | n/d | 🟡 | 🟡 | 🟡 | n/d | n/d | ✅ zaprojektowane |
 | Przenośność: działa z własnego pendrive’a, config obok exe | ❌ | 🟡 | 🟡 | ✅ | 🟡 | ✅ ZIP | ✅ tryb `portable.txt` (core) |
-| Zarządzanie literami (ukryj sloty, przypnij litery) | ręcznie (digmgmt) | ✅ | ✅ | ❌ | ❌ | ❌ | 🟡 faza 6 (ostrożnie, z backupem rejestru) |
+| Zarządzanie literami (ukryj sloty, przypnij/zakaz liter, montowanie jako folder NTFS) | ręcznie (digmgmt) | ✅ | ✅ | ❌ | ❌ | ❌ | 🟡 faza 6 (ostrożnie, z backupem rejestru) |
 | Wyłączanie urządzenia trwale (disable) | Menedżer urządzeń | ✅ | ✅ | ❌ | ❌ | ❌ | 🟡 (ten sam mechanizm co power-off) |
 | Test prędkości dysku | ❌ | ❌ | ✅ | ❌ | ❌ | ❌ | ❌ v1 → 🟡 v2 |
 | Launcher aplikacji portable z menu | ❌ | 🟡 | ✅ | przez CLI/skróty | ❌ | ❌ | 🟡 v2 |
@@ -173,3 +195,8 @@ i automatyki wokół tego samego wywołania systemowego — plus obsługa kart (
    a podpisałby nas pod WHQL i ryzykiem BSOD. Podpisujemy binaria (faza 7).
 5. **Zakres v1 świadomie węższy niż Zentimo/Safely Remove w dodatkach** (DLM, speedtest, TrueCrypt):
    najpierw niezawodne: wykrywanie → odłączenie → blokady → powrót → GUI/CLI. Dodatki faza 6–8/v2.
+6. **Strategia per urządzenie: „usuń” albo „wyłącz” (lekcja Zentimo/SATA).** Nie każdy hot-plug
+   da się wysunąć przez PnP-eject — część kontrolerów SATA wspiera tylko wyłączenie devnode.
+   Ejectra ma wykrywać tę potrzebę i uczciwie raportować zastosowaną drogę (wyłączenie ≠ wysunięcie),
+   a wyłączone urządzenie włączać z powrotem przy następnym podłączeniu, zamiast zostawiać użytkownika
+   z „martwym” dyskiem do klikania w Menedżerze urządzeń.

@@ -142,7 +142,7 @@ eject(id, opts):
   │                                      (odpowiednik „power off on stopping”; zwykle admin)
   ├─ czytnik kart (domyślnie) ───────► eject_media():
   │     FSCTL_LOCK_VOLUME → FSCTL_DISMOUNT_VOLUME → IOCTL_STORAGE_EJECT_MEDIA
-  │     (niepowodzenie → FSCTL_UNLOCK_VOLUME + błądSYSTEMOWY; czytnik zostaje w systemie)
+  │     (niepowodzenie → FSCTL_UNLOCK_VOLUME + błąd systemowy; czytnik zostaje w systemie)
   └─ dysk z instance ID ─────────────► eject_via_pnp():
         devnode = CM_Locate_DevNodeW(instance_id)
         CM_Request_Device_EjectW(devnode, &veto_type, veto_name[260], 260, 0)
@@ -159,6 +159,13 @@ Dlaczego `CM_Request_Device_EjectW`? To ta sama, „klasowa” ścieżka PnP, kt
 * działają **podpisane sterowniki producentów** bez żadnego dodatkowego sterownika z naszej strony;
 * drivery mogą **zawetować** usunięcie (otwarte uchwyty, trwający zapis) i dostajemy powód;
 * nie zgadujemy: sukces = `CR_SUCCESS`, wszystko inne = komunikat z kontekstem.
+
+**Decyzja „usuń” vs „wyłącz” (planowana — faza 3, lekcja Zentimo/SATA):** część kontrolerów SATA
+hot-plug nie wspiera safe-removal i `CM_Request_Device_EjectW` jest odrzucane mimo braku blokad plików.
+Dla takich urządzeń jedyną drogą jest wyłączenie devnode (`CM_Set_DevNode_Status` + `CM_DISABLE`,
+jak przy power-off) z automatycznym włączeniem przy następnym podłączeniu. Strategia ma być wykrywana
+per urządzenie i raportowana uczciwie (wyłączenie ≠ wysunięcie) — nigdy nie zgłaszamy sukcesu zwykłego
+ejecta, gdy zadziałał fallback.
 
 Tryb nieinteraktywny/zdalny może wymagać przywileju `SeLoadDriverPrivilege` — wtedy zwracamy
 `AccessDenied` (CLI kod wyjścia 4, GUI podpowiedź „uruchom jako administrator”).

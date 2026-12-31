@@ -71,6 +71,11 @@ czytnika oznaczone), brak wycieku uchwytów po wielokrotnym odświeżeniu (test 
 - [ ] `return`: po odłączeniu (jeszcze w porcie) przywraca urządzenie bez fizycznego replug;
   `CM_Enable_DevNode` oraz plan B re-enumeracji zweryfikowane na pendrivie i dysku USB.
 - [ ] `power_off`: na koncie administratora wyłącza devnode (LED gaśnie, urządzenie „phantom”);
+- [ ] **Strategia usuń-vs-wyłącz (lekcja Zentimo/SATA):** część dysków SATA na kontrolerach bez wsparcia
+  safe-removal nie da się wysunąć przez `CM_Request_Device_EjectW` (sterownik odrzuca eject mimo braku
+  blokad plików). Dla takich urządzeń drogą jest wyłączenie devnode (ten sam mechanizm co power_off)
+  z **automatycznym włączeniem przy następnym podłączeniu**. Dodaj wykrywanie potrzeby tej strategii
+  i fallback disable w GUI/CLI — z uczciwym komunikatem, że zadziałało wyłączenie, a nie wysunięcie.
   bez uprawnień: czytelny `AccessDenied`, CLI kod 4. Udokumentuj różnice między hubami (część portów
   i tak zostawia zasilanie — to sprzęt, nie błąd programu).
 - [ ] Urządzenie wyjęte fizycznie w trakcie operacji → `NotFound`/błąd CR, bez paniki i bez fałszywego sukcesu.
@@ -132,9 +137,10 @@ force-kill niemożliwy bez zaznaczenia ryzyka; każde okno da się zamknąć do 
   phantom po instance ID z argumentu `--instance`. Wybierz (a) dla spójności z GUI; CLI bez GUI zwraca
   czytelny błąd „uruchom GUI / użyj --instance”.
 - [ ] DLM etap 1 (tylko odczyt+ukrywanie): ukrywanie liter pustych slotów czytników z menu Ejectry
-  (nie z systemu). DLM etap 2 (przypinanie liter / zakaz liter): **osobna decyzja** — wymaga zapisu
+  (nie z systemu; Zentimo ukrywa systemowo — patrz etap 2). DLM etap 2 (przypinanie liter / zakaz liter): **osobna decyzja** — wymaga zapisu
   `HKLM\SYSTEM\CurrentControlSet\Control\Volume` z backupem, uprawnień administratora i testów
-  na maszynie disposable. Domyślnie wyłączone.
+  na maszynie disposable. Domyślnie wyłączone. W etapie 2 też **montowanie urządzeń jako folderu NTFS**
+  (przypisanie mountpointu, odpowiednik DLM w Zentimo) — z tymi samymi zabezpieczeniami.
 - [ ] Opcja „Pokaż wszystkie urządzenia magazynowe” w GUI (już w configu/core).
 
 **Kryterium wyjścia:** reguła „backup przed odłączeniem dysku Backup” działa w GUI i CLI;
@@ -162,8 +168,11 @@ nieudany backup blokuje wysunięcie z wyjaśnieniem; return z CLI odtwarza scena
 
 ## Faza 8 / v2 — dodatki (po stabilnym 1.0)
 
-* Test prędkości dysku (sekwencyjny odczyt/zapis na plik tymczasowy, z ostrzeżeniem o zużyciu/zajętości).
+* Test prędkości dysku w stylu Zentimo: odczyt/zapis plików **32 KB, 3 MB i 100 MB** (małe pliki
+  decydują o realnej wydajności) + średnia; na plik tymczasowy, z ostrzeżeniem o zajętości wolumenu.
 * Launcher aplikacji portable z menu urządzenia (skanowanie exe w korzeniu dysku, ulubione przypinane).
+* Ustawienia przenośne przy nośniku (nazwa/obrazek/lista szybkiego uruchamiania trzymane na samym
+  wolumenie, jak „Portable device settings” w Zentimo) — dziś własne nazwy trzyma lokalny `config.toml`.
 * Integracja VeraCrypt (montowanie/odmontowywanie zaszyfrowanych wolumenów jak urządzeń) — tylko przez
   oficjalne CLI VeraCrypt, hasła wyłącznie w menedżerze/systemowym sejfie użytkownika, nigdy w configu.
 * Natywne uchwyty plików (ścieżki w panelu blokad) — patrz faza 4 opcja.
