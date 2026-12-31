@@ -991,7 +991,25 @@ impl DeviceProvider for WindowsProvider {
             let mut descriptor = query_storage_descriptor(handle.get());
             // Bajty RemovableMedia z deskryptora to drugi, niezależny sygnał wymienialności.
             let removable = removable || descriptor.removable_media;
-            if !removable && !self.show_all_storage {
+
+            // Numer dysku i instance ID liczymy PRZED filtrem: dysk na magistrali USB
+            // pokazujemy zawsze (nawet gdy obudowa zgłasza go jako "stały"/nieremovable —
+            // typowe dla dysków USB 2.0/3.0 w kieszeniach), bez wymuszania opcji
+            // "Wszystkie dyski" (ta dokłada dopiero dyski wewnętrzne SATA/NVMe).
+            let mut number_buf = [0u8; 12];
+            let disk_number = device_io_control(
+                handle.get(),
+                IOCTL_STORAGE_GET_DEVICE_NUMBER,
+                None,
+                &mut number_buf,
+            )
+            .map(|_| u32_at(&number_buf, 4));
+            let instance_id = disk_number
+                .and_then(|n| instance_by_disk.get(&n).map(|(inst, _)| inst.clone()));
+            let is_usb_bus = instance_id.as_deref().is_some_and(|i| {
+                i.to_ascii_uppercase().contains("USB")
+            });
+            if !removable && !is_usb_bus && !self.show_all_storage {
                 continue;
             }
 
@@ -1028,18 +1046,6 @@ impl DeviceProvider for WindowsProvider {
                     &mut free_total,
                 );
             }
-
-            let mut number_buf = [0u8; 12];
-            let disk_number = device_io_control(
-                handle.get(),
-                IOCTL_STORAGE_GET_DEVICE_NUMBER,
-                None,
-                &mut number_buf,
-            )
-            .map(|_| u32_at(&number_buf, 4));
-
-            let instance_id = disk_number
-                .and_then(|n| instance_by_disk.get(&n).map(|(inst, _)| inst.clone()));
 
             // Fallback producent/model z instance ID, gdy deskryptor ich nie podaje
             // (częste u tanich pendrive'ów USB — inaczej UI pokazuje generyczną nazwę).
@@ -1216,7 +1222,8 @@ impl DeviceProvider for WindowsProvider {
                 || query_storage_property(handle.get(), 1, &mut rem_buf)
                     .then_some(rem_buf[0] != 0)
                     .unwrap_or(false);
-            if !removable && !self.show_all_storage {
+            let is_usb_bus = inst.to_ascii_uppercase().contains("USB");
+            if !removable && !is_usb_bus && !self.show_all_storage {
                 continue;
             }
             let kind = classify_device(

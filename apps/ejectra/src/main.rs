@@ -19,7 +19,7 @@ mod tray;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ejectra_core::config::{default_config_path, Config, ThemePref};
 use ejectra_core::service::visible_devices;
@@ -59,6 +59,7 @@ enum Message {
         owners: Vec<LockOwner>,
     },
     Notice(String),
+    DeviceArrived { id: DeviceId, label: String },
     Failed(String),
 }
 
@@ -106,9 +107,10 @@ fn notify_new_devices(
     let current: HashSet<String> = found.iter().map(|(id, _)| id.clone()).collect();
     for (id, label) in &found {
         if !known.contains(id) {
-            let _ = tx.send(Message::Notice(format!(
-                "Wykryto urządzenie: {label} — bezpieczne odłączenie po kliknięciu ikony Ejectry w zasobniku."
-            )));
+            let _ = tx.send(Message::DeviceArrived {
+                id: DeviceId(id.clone()),
+                label: label.clone(),
+            });
         }
     }
     *known = current;
@@ -229,6 +231,13 @@ fn worker_loop(
 // Aplikacja
 // ---------------------------------------------------------------------------
 
+/// Mały dymek nowego urządzenia (osobny viewport egui, zawsze na wierzchu).
+struct Toast {
+    text: String,
+    device_id: Option<DeviceId>,
+    expires: Instant,
+}
+
 struct EjectraApp {
     cmd_tx: Sender<Command>,
     msg_rx: Receiver<Message>,
@@ -242,6 +251,7 @@ struct EjectraApp {
     /// PID-y właścicieli, dla których użytkownik zaznaczył świadomość ryzyka (przed force-kill).
     terminate_armed: HashSet<u32>,
     status: String,
+    toast: Option<Toast>,
     busy: bool,
     window_visible: bool,
     /// Wymuszone wyjście z aplikacji (menu zasobnika / przycisk Zakończ): X nie chowa wtedy do zasobnika.
@@ -286,6 +296,7 @@ impl EjectraApp {
             locks: HashMap::new(),
             terminate_armed: HashSet::new(),
             status,
+            toast: None,
             busy: true,
             window_visible: true,
             force_quit: false,
@@ -375,6 +386,21 @@ impl eframe::App for EjectraApp {
                 Message::Locks { id, owners } => {
                     self.locks.insert(id, owners);
                     self.busy = false;
+                }
+                Message::DeviceArrived { id, label } => {
+                    let text = format!(
+                        "Wykryto urządzenie: {label} — bezpieczne odłączenie dostępne w panelu."
+                    );
+                    self.status = text.clone();
+                    self.busy = false;
+                    if let Some(tray) = &self._tray {
+                        tray.set_tooltip(&text);
+                    }
+                    self.toast = Some(Toast {
+                        text: format!("Można bezpiecznie odłączyć:\n{label}"),
+                        device_id: Some(id),
+                        expires: Instant::now() + Duration::from_secs(10),
+                    });
                 }
                 Message::Notice(text) => {
                     self.status = text.clone();
@@ -833,6 +859,61 @@ impl eframe::App for EjectraApp {
                 ui.add_space(6.0);
             });
         });
+
+        // --- Dymek nowego urządzenia: znika sam po 10 s albo po kliknięciu przycisku ---
+        if self.toast.as_ref().is_some_and(|t| t.expires <= Instant::now()) {
+            self.toast = None;
+        }
+        if let Some(toast) = &self.toast {
+            let toast_text = toast.text.clone();
+            let toast_id = toast.device_id.clone();
+            let mut eject_clicked = false;
+            let mut close_clicked = false;
+            let builder = egui::ViewportBuilder::default()
+                .with_title("Ejectra")
+                .with_inner_size([340.0, 118.0])
+                .with_decorations(false)
+                .with_resizable(false)
+                .with_always_on_top();
+            let builder = match ctx.input(|i| i.viewport().outer_rect) {
+                Some(rect) => builder.with_position(egui::pos2(
+                    (rect.max.x - 352.0).max(0.0),
+                    (rect.max.y - 170.0).max(0.0),
+                )),
+                None => builder,
+            };
+            ctx.show_viewport_immediate(
+                egui::ViewportId::from_hash_of("ejectra-toast"),
+                builder,
+                |ui, _class| {
+                    egui::CentralPanel::default().show_inside(ui, |ui| {
+                        ui.add_space(4.0);
+                        ui.label(egui::RichText::new(toast_text).strong());
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            if toast_id.is_some()
+                                && ui
+                                    .add(primary_button("Bezpiecznie odłącz", true))
+                                    .clicked()
+                            {
+                                eject_clicked = true;
+                            }
+                            if ui.button("Zamknij").clicked() {
+                                close_clicked = true;
+                            }
+                        });
+                    });
+                },
+            );
+            if eject_clicked {
+                if let Some(id) = toast_id.clone() {
+                    self.send_eject(id);
+                }
+                self.toast = None;
+            } else if close_clicked {
+                self.toast = None;
+            }
+        }
     }
 }
 

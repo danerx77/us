@@ -90,7 +90,7 @@ fn register_handlers(
     }));
 
     let ctx_menu = ctx.clone();
-    MenuEvent::set_event_handler(Some(move |event| {
+    MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
         let id = event.id();
         if quit_id.as_ref() == Some(id) {
             FORCE_QUIT.store(true, Ordering::SeqCst);
@@ -130,7 +130,7 @@ impl Tray {
     /// Windows przycina tooltip do ~127 znaków, więc skracamy sami (po znakach, nie bajtach).
     pub fn set_tooltip(&self, text: &str) {
         let truncated: String = text.chars().take(120).collect();
-        let _ = self._inner.set_tooltip(truncated);
+        let _ = self._inner.set_tooltip(Some(truncated));
     }
 }
 
