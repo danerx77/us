@@ -39,7 +39,9 @@ Wymagania: Windows 10 (1809+) / 11 x64, Rust stable (zestaw MSVC) — tylko do z
 git clone https://github.com/danerx77/us.git
 cd us
 
-# Najprościej (Windows): build.bat buduje release'y z ikoną do dist\ i robi ZIP.
+# Najprościej (Windows): build.bat SAM sprawdzi, co jest zainstalowane, i brakujące
+# rzeczy zainstaluje za pierwszym razem (Rust + Visual Studio Build Tools z C++,
+# kilka GB, ten drugi wymaga administratora). Potem buduje release'y z ikoną do dist\ i robi ZIP.
 # build.bat test  -> najpierw cargo test --workspace
 build.bat
 
@@ -97,7 +99,7 @@ z menu, reguły `autorun` — pełny schemat z przykładem: [`struktura.md`](str
 ## Build i wydanie
 
 ```bat
-build.bat                        # build release (exe z osadzoną ikoną) -> dist\ + ejectra-portable.zip
+build.bat                        # pierwszy raz: auto-instalacja Rust + VS Build Tools; potem build release -> dist\ + ZIP
 ```
 
 ```powershell

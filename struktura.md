@@ -13,7 +13,7 @@ Harmonogram: `plan-dzialania.md`. Zasady pracy: `AGENTS.md`.)
 ```text
 us/
 ├─ Cargo.toml                    # workspace + profile release + wersje zależności
-├─ build.bat                     # Windows: buduje release EXE (z ikoną) do dist\ + portable ZIP
+├─ build.bat                     # Windows: instaluje brakujący Rust/VS Build Tools, buduje release EXE (z ikoną) do dist\ + ZIP
 ├─ README.md                     # start, funkcje, CLI, build
 ├─ AGENTS.md / agents.md         # instrukcje dla agentów/deweloperów (kopie lustrzane)
 ├─ struktura.md                  # TEN dokument

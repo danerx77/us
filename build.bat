@@ -1,29 +1,124 @@
 @echo off
 rem =====================================================================
-rem  Ejectra - budowanie wersji release (GUI + CLI) jednym kliknieciem
-rem  Uzycie:  build.bat          buduje exe do dist\ i zipa przenosnego
-rem           build.bat test     dodatkowo uruchamia cargo test
-rem  Wymaga:  Rust stable (cargo) w PATH. Ikona (ejectra.ico) jest juz
-rem           w repo i zostanie osadzona w ejectra.exe przez build.rs.
+rem  Ejectra - budowanie EXE jednym kliknieciem (Windows)
+rem
+rem  Uzycie:  build.bat          sprawdz + zbuduj
+rem           build.bat test     najpierw cargo test, potem zbuduj
+rem
+rem  Co robi za pierwszym razem (potem juz zainstalowane - nie pobiera):
+rem   1. sprawdza cargo (Rust) - gdy brakuje: pobiera rustup-init.exe
+rem      i instaluje Rust stable dla uzytkownika (bez administratora),
+rem   2. sprawdza narzedzia kompilatora MSVC (link.exe, potrzebne przy
+rem      buildzie Rust pod windows-msvc) - gdy brakuje: pobiera Visual
+rem      Studio Build Tools 2022 z obciazeniem C++ i instaluje.
+rem      Ta czesc wymaga kilku GB miejsca i pokazuje monit UAC.
+rem  Potem buduje release (GUI z ikona + CLI) do dist\ i robi ZIP.
 rem =====================================================================
-setlocal EnableExtensions
+setlocal EnableExtensions EnableDelayedExpansion
 title Ejectra - budowanie EXE
 cd /d "%~dp0"
 
 echo.
 echo === Ejectra: budowanie EXE (release) ===
 echo Katalog: %CD%
+echo Pierwsze uruchomienie moze pobrac Rust i Visual Studio Build Tools
+echo (kilka GB) - pozniej instalacja juz jest i nic nie jest pobierane.
 echo.
 
-rem --- 1. Czy jest cargo? ---
+rem =====================================================================
+rem  1) RUST / CARGO
+rem =====================================================================
+:check_cargo
 where cargo >nul 2>&1
-if errorlevel 1 (
-    echo [BLAD] Nie znaleziono cargo w PATH.
-    echo Zainstaluj Rust stable z https://rustup.rs i uruchom ponownie.
-    goto :fail
+if not errorlevel 1 goto :cargo_found
+if exist "%USERPROFILE%\.cargo\bin\cargo.exe" (
+    set "PATH=%USERPROFILE%\.cargo\bin;!PATH!"
+    goto :check_cargo
 )
+if defined RUST_TRIED goto :fail_no_cargo
+set "RUST_TRIED=1"
+goto :install_rust
 
-rem --- 2. Ikona: jest w repo; brak pliku odtworzy skrypt w Pythonie ---
+:cargo_found
+for /f "delims=" %%V in ('cargo --version 2^>nul') do echo Znaleziono Rust: %%V
+for /f "delims=" %%T in ('rustup show active-toolchain 2^>nul') do set "ACTIVE_TC=%%T"
+if not defined ACTIVE_TC goto :check_linker
+set "TC_CHECK=!ACTIVE_TC!"
+if "!TC_CHECK:-msvc=!"=="!TC_CHECK!" goto :tc_switch
+goto :check_linker
+
+:tc_switch
+echo [RUST] Aktywny toolchain nie jest windows-msvc - przelaczam na stable-x86_64-pc-windows-msvc...
+rustup default stable-x86_64-pc-windows-msvc
+if errorlevel 1 echo [OSTRZEZENIE] Nie udalo sie przelaczyc toolchaina - build moze sie nie udac bez linkera GNU.
+goto :check_linker
+
+:install_rust
+echo.
+echo [RUST] Brak cargo - pobieram instalator Rust (rustup-init.exe)...
+set "RUSTUP=%TEMP%\rustup-init.exe"
+if exist "%RUSTUP%" del /Q "%RUSTUP%"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "try { [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -Uri 'https://win.rustup.rs/x86_64' -OutFile '%RUSTUP%' } catch { exit 1 }"
+if not exist "%RUSTUP%" curl.exe -L --fail -o "%RUSTUP%" https://win.rustup.rs/x86_64
+if not exist "%RUSTUP%" goto :fail_rust_download
+echo [RUST] Instaluje Rust stable (profil minimal, dla biezacego uzytkownika)...
+"%RUSTUP%" -y --default-toolchain stable --profile minimal
+if errorlevel 1 goto :fail_rust_install
+set "PATH=%USERPROFILE%\.cargo\bin;!PATH!"
+rem Dogrywamy formatowanie/lint (nieblokujace, gdyby sie nie udalo):
+rustup component add rustfmt clippy >nul 2>&1
+echo [RUST] Rust zainstalowany.
+goto :check_cargo
+
+rem =====================================================================
+rem  2) LINKER MSVC (link.exe) - wymagany przez Rust windows-msvc
+rem =====================================================================
+:check_linker
+set "VS_PATH="
+set "MSVC_FOUND="
+set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
+if exist "!VSWHERE!" (
+    for /f "usebackq delims=" %%I in (`"!VSWHERE!" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS_PATH=%%I"
+)
+if defined VS_PATH (
+    for /d %%D in ("!VS_PATH!\VC\Tools\MSVC\*") do (
+        if exist "%%D\bin\Hostx64\x64\link.exe" set "MSVC_FOUND=1"
+    )
+)
+if defined MSVC_FOUND goto :linker_ok
+if defined VS_TRIED goto :fail_no_linker
+set "VS_TRIED=1"
+goto :install_vs
+
+:linker_ok
+echo [OK] Narzedzia MSVC (linker) sa dostepne.
+goto :after_linker
+
+:install_vs
+echo.
+echo [MSVC] Brak Visual Studio C++ Build Tools (linker link.exe).
+echo Rust pod windows-msvc potrzebuje ich do zbudowania plikow .exe.
+set "VS_ANS="
+set /p "VS_ANS=Pobrac i zainstalowac Visual Studio Build Tools 2022? (kilka GB, wymagany administrator) [T/N - Enter=T]: "
+if /I "!VS_ANS!"=="N" goto :fail_no_linker
+set "VSBT=%TEMP%\vs_BuildTools.exe"
+if exist "%VSBT%" del /Q "%VSBT%"
+echo [MSVC] Pobieram Visual Studio Build Tools...
+powershell -NoProfile -ExecutionPolicy Bypass -Command "try { [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -Uri 'https://aka.ms/vs/17/release/vs_BuildTools.exe' -OutFile '%VSBT%' } catch { exit 1 }"
+if not exist "%VSBT%" curl.exe -L --fail -o "%VSBT%" https://aka.ms/vs/17/release/vs_BuildTools.exe
+if not exist "%VSBT%" goto :fail_vs_download
+echo [MSVC] Instaluje obciazenie C++ (VS Build Tools) - to moze potrwac kilka minut...
+"%VSBT%" --quiet --wait --norestart --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended
+if "%ERRORLEVEL%"=="3010" goto :check_linker
+if "%ERRORLEVEL%"=="1641" goto :check_linker
+if errorlevel 1 goto :fail_vs_install
+echo [MSVC] Visual Studio Build Tools zainstalowane.
+goto :check_linker
+
+:after_linker
+rem =====================================================================
+rem  3) IKONA (jest w repo; odtwarzamy tylko, gdy jej brakuje)
+rem =====================================================================
 if not exist "apps\ejectra\ejectra.ico" (
     where python >nul 2>&1
     if errorlevel 1 (
@@ -35,24 +130,33 @@ if not exist "apps\ejectra\ejectra.ico" (
     )
 )
 
-rem --- 3. Opcjonalnie testy ---
+rem =====================================================================
+rem  4) TESTY (tylko z argumentem "test")
+rem =====================================================================
 if /I "%~1"=="test" (
     echo Uruchamiam cargo test --workspace ...
     cargo test --workspace
     if errorlevel 1 goto :fail
 )
 
-rem --- 4. Budowanie release ---
+rem =====================================================================
+rem  5) BUDOWANIE RELEASE
+rem =====================================================================
 echo Buduje: cargo build --release -p ejectra -p ejectra-cli
+echo (pierwszy build pobiera zaleznosci z crates.io - moze potrwac)...
 cargo build --release -p ejectra -p ejectra-cli
 if errorlevel 1 goto :fail
 
-rem --- 5. Pakiet do dist\ (+ ZIP jesli jest PowerShell) ---
+rem =====================================================================
+rem  6) PAKIET: dist\ + ZIP + szybkie sprawdzenie, ze exe dziala
+rem =====================================================================
 if not exist dist mkdir dist
 copy /Y "target\release\ejectra.exe"     "dist\ejectra.exe"     >nul
 copy /Y "target\release\ejectra-cli.exe" "dist\ejectra-cli.exe" >nul
 copy /Y "README.md"                      "dist\README.md"       >nul
 echo Skopiowano exe do dist\
+"dist\ejectra-cli.exe" --version
+if errorlevel 1 echo [OSTRZEZENIE] ejectra-cli.exe --version zwrocil blad - sprawdz powyzszy komunikat.
 
 where powershell >nul 2>&1
 if not errorlevel 1 (
@@ -76,6 +180,36 @@ echo.
 if "%~1"=="" pause
 exit /b 0
 
+rem =====================================================================
+rem  BLEDY
+rem =====================================================================
+:fail_no_cargo
+echo [BLAD] Nadal nie ma cargo po instalacji Rust.
+echo Sprobuj zamknac i otworzyc terminal, a potem uruchom build.bat ponownie.
+goto :fail
+:fail_rust_download
+echo [BLAD] Nie udalo sie pobrac rustup-init.exe (https://win.rustup.rs/x86_64).
+echo Sprawdz polaczenie z internetem albo zainstaluj Rust recznie z https://rustup.rs
+goto :fail
+:fail_rust_install
+echo [BLAD] Instalator Rust zakonczyl sie bledem.
+echo Reczna instalacja: https://rustup.rs  (potem uruchom build.bat ponownie)
+goto :fail
+:fail_no_linker
+echo [BLAD] Brak narzedzi MSVC (link.exe) - bez nich Rust nie zbuduje .exe.
+echo Zainstaluj Visual Studio Build Tools 2022 z obciazeniem
+echo "Desktop development with C++" (https://visualstudio.microsoft.com/downloads/)
+echo albo uruchom build.bat ponownie i wyraz zgode na instalacje.
+goto :fail
+:fail_vs_download
+echo [BLAD] Nie udalo sie pobrac Visual Studio Build Tools.
+echo Sprawdz polaczenie z internetem albo pobierz recznie:
+echo https://visualstudio.microsoft.com/downloads/ - Build Tools, obciazenie C++.
+goto :fail
+:fail_vs_install
+echo [BLAD] Instalator Visual Studio Build Tools zakonczyl sie bledem.
+echo Uruchom build.bat ponownie (instalator zwykle da sie wznowic/dokonczyc).
+goto :fail
 :fail
 echo.
 echo *** BUDOWANIE NIE POWIODLO SIE ***
